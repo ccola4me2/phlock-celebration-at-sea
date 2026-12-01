@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Winner Wheel | Parrothead Day Cruise Admin</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="/assets/img/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/admin.css">
+<style>
+  .wh-wrap { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:1.4rem; align-items:start; }
+  .wh-stage { position:relative; text-align:center; }
+  .wh-canvas-box { position:relative; width:min(100%, 60vh); margin:0 auto; aspect-ratio:1/1; }
+  #wheel { width:100%; height:100%; display:block; }
+  .wh-pointer { position:absolute; left:50%; top:-6px; transform:translateX(-50%); width:0; height:0; border-left:16px solid transparent; border-right:16px solid transparent; border-top:34px solid #c0392b; filter:drop-shadow(0 3px 3px rgba(0,0,0,.4)); z-index:3; }
+  .wh-hub { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:34%; aspect-ratio:1/1; border-radius:50%; background:radial-gradient(circle at 35% 30%, #fff, #f4ead0); border:5px solid #c9a545; display:flex; align-items:center; justify-content:center; text-align:center; box-shadow:0 6px 24px rgba(0,0,0,.35); z-index:2; padding:.5rem; }
+  .wh-hub span { font-weight:800; color:#081627; line-height:1.1; font-size:clamp(1rem,3.2vw,2.1rem); word-break:break-word; }
+  .wh-hub.win { background:radial-gradient(circle at 35% 30%, #fff8dc, #f1d98a); animation:pop .6s ease-out; }
+  @keyframes pop { 0%{transform:translate(-50%,-50%) scale(.8)} 60%{transform:translate(-50%,-50%) scale(1.12)} 100%{transform:translate(-50%,-50%) scale(1)} }
+  .wh-spin { font-size:1.3rem; padding:.8em 2.4em; margin-top:1rem; }
+  .wh-result { margin-top:1rem; }
+  .wh-result .big { font-size:2.2rem; font-weight:800; color:#081627; }
+  .wh-list { max-height:52vh; overflow:auto; border:1px solid var(--a-line, #e3e0d6); border-radius:8px; }
+  .wh-list label { display:flex; gap:.6rem; align-items:center; padding:.4rem .7rem; border-bottom:1px solid #eee; font-size:.9rem; cursor:pointer; }
+  .wh-list label:last-child { border-bottom:none; }
+  .wh-list .tm { margin-left:auto; font-size:.7rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#8a6d1f; }
+  #confetti { position:fixed; inset:0; pointer-events:none; z-index:50; }
+  body.big .wh-wrap { grid-template-columns: 1fr; }
+  body.big .wh-side, body.big .a-bar, body.big .a-h1, body.big .a-lede { display:none; }
+  body.big .wh-canvas-box { width:min(100%, 74vh); }
+  @media (max-width: 900px) { .wh-wrap { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="a-bar">
+  <a class="a-brand" href="/admin">Parrothead Admin <span>· PHC</span></a>
+  <nav class="a-nav">
+    <a href="/admin">Dashboard</a>
+    <a href="/admin/leads">Leads</a>
+    <a href="/admin/cabins">Cabins</a>
+    <a href="/admin/lounge">Dive Bar</a>
+    <a href="/admin/links">Link Builder</a>
+    <a href="/admin/reports">Reports</a>
+    <a href="/" target="_blank" rel="noopener">View Site ↗</a>
+  </nav>
+  <div class="a-who" id="aWho"></div>
+</div>
+
+<div class="a-wrap" style="max-width:1200px;">
+  <h1 class="a-h1">Winner Wheel</h1>
+  <p class="a-lede" id="lede">Loading...</p>
+
+  <div class="wh-wrap">
+    <div class="wh-stage">
+      <div class="wh-canvas-box">
+        <div class="wh-pointer"></div>
+        <canvas id="wheel" width="1000" height="1000"></canvas>
+        <div class="wh-hub" id="hub"><span id="hubText">Ready?</span></div>
+      </div>
+      <button class="a-btn wh-spin" id="spinBtn" type="button" disabled>SPIN</button>
+      <div class="wh-result" id="result" hidden>
+        <div class="a-hint">The winner is</div>
+        <div class="big" id="winLabel"></div>
+        <div class="a-hint" id="winMeta"></div>
+        <button class="a-btn a-btn-ghost" id="detailBtn" type="button" style="margin-top:.5rem;">Show winner details (private)</button>
+        <div id="detail" hidden style="margin-top:.5rem;font-weight:600;"></div>
+      </div>
+    </div>
+
+    <div class="wh-side">
+      <div class="a-card">
+        <h2 style="margin:0 0 .3rem;font-size:1.05rem;">Entries <span id="count" style="color:var(--a-soft);font-weight:400;"></span></h2>
+        <p class="a-hint">Everyone who tapped Enter. Untick anyone who should not be in the drawing. The wheel and the draw use exactly the ticked names.</p>
+        <label style="display:flex;gap:.5rem;align-items:center;margin:.4rem 0;font-weight:600;"><input type="checkbox" id="teamOut"> Leave the team's cabins out</label>
+        <div class="wh-list" id="list"></div>
+        <button class="a-btn a-btn-ghost" id="bigBtn" type="button" style="margin-top:.8rem;width:100%;">Big screen mode (for sharing)</button>
+        <p class="a-hint" id="fp" style="margin-top:.6rem;word-break:break-all;"></p>
+      </div>
+    </div>
+  </div>
+</div>
+<canvas id="confetti"></canvas>
+
+<script src="/js/admin.js"></script>
+<script>
+(async function () {
+  var user = await window.PHCAdmin;
+  if (!user) return;
+  var $ = function (id) { return document.getElementById(id); };
+  var postId = new URLSearchParams(location.search).get('post') || '';
+  var data = null, entrants = [], excluded = {}, angle = 0, spinning = false, drawn = null;
+  var COLORS = [['#c9a545', '#081627'], ['#0d2b4a', '#f5e7b8'], ['#e3c878', '#081627'], ['#17426f', '#f5e7b8']];
+  var cv = $('wheel'), ctx = cv.getContext('2d');
+
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function pool() { return entrants.filter(function (e) { return !excluded[e.cabin_id]; }); }
+
+  function drawWheel() {
+    var p = pool(), n = p.length, R = cv.width / 2, c = R;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.save(); ctx.beginPath(); ctx.arc(c, c, R - 6, 0, Math.PI * 2); ctx.fillStyle = '#081627'; ctx.fill(); ctx.restore();
+    if (!n) { ctx.fillStyle = '#fff'; ctx.font = '700 44px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('No entries yet', c, c); return; }
+    var arc = Math.PI * 2 / n;
+    for (var i = 0; i < n; i++) {
+      var a0 = angle + i * arc, col = COLORS[i % COLORS.length];
+      if (n > 1 && n % 4 !== 0 && i === n - 1 && i % 2 === 0) col = COLORS[1];
+      ctx.beginPath(); ctx.moveTo(c, c); ctx.arc(c, c, R - 10, a0, a0 + arc); ctx.closePath();
+      ctx.fillStyle = col[0]; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = n > 60 ? 1 : 2; ctx.stroke();
+      if (n <= 90) {
+        ctx.save(); ctx.translate(c, c); ctx.rotate(a0 + arc / 2); ctx.textAlign = 'right'; ctx.fillStyle = col[1];
+        ctx.font = '700 ' + (n <= 12 ? 42 : n <= 24 ? 32 : n <= 36 ? 26 : n <= 60 ? 20 : 15) + 'px Inter, sans-serif';
+        ctx.fillText(p[i].label, R - 40, 8); ctx.restore();
+      }
+    }
+    ctx.beginPath(); ctx.arc(c, c, R - 8, 0, Math.PI * 2); ctx.strokeStyle = '#c9a545'; ctx.lineWidth = 14; ctx.stroke();
+    for (var k = 0; k < 24; k++) { var t = k / 24 * Math.PI * 2; ctx.beginPath(); ctx.arc(c + Math.cos(t) * (R - 8), c + Math.sin(t) * (R - 8), 6, 0, Math.PI * 2); ctx.fillStyle = '#fff6d6'; ctx.fill(); }
+  }
+  function underPointer() {
+    var p = pool(), n = p.length; if (!n) return null;
+    var arc = Math.PI * 2 / n, t = ((-Math.PI / 2 - angle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    return p[Math.floor(t / arc) % n];
+  }
+  function refresh() {
+    var p = pool();
+    $('count').textContent = '· ' + p.length + ' in the drawing' + (entrants.length !== p.length ? ' (' + (entrants.length - p.length) + ' left out)' : '');
+    $('list').innerHTML = entrants.map(function (e) {
+      return '<label><input type="checkbox" data-id="' + esc(e.cabin_id) + '"' + (excluded[e.cabin_id] ? '' : ' checked') + (drawn || spinning ? ' disabled' : '') + '> ' + esc(e.label) + ' <span style="color:var(--a-soft);font-size:.8rem;">' + esc(e.cabin_number) + '</span>' + (e.team ? '<span class="tm">team</span>' : '') + '</label>';
+    }).join('') || '<p class="a-hint" style="padding:.8rem;">Nobody has entered yet.</p>';
+    document.querySelectorAll('#list input').forEach(function (b) { b.onchange = function () { excluded[b.getAttribute('data-id')] = !b.checked; refresh(); drawWheel(); }; });
+    $('teamOut').disabled = !!drawn || spinning;
+    $('spinBtn').disabled = spinning || !p.length;
+    $('spinBtn').textContent = drawn ? 'DRAW AGAIN' : 'SPIN';
+    drawWheel();
+  }
+
+  function confetti() {
+    var c = $('confetti'), g = c.getContext('2d'); c.width = innerWidth; c.height = innerHeight;
+    var ps = []; for (var i = 0; i < 160; i++) ps.push({ x: innerWidth / 2 + (Math.random() - .5) * 200, y: innerHeight * .45, vx: (Math.random() - .5) * 16, vy: -Math.random() * 16 - 4, s: 6 + Math.random() * 8, r: Math.random() * 6, col: ['#c9a545', '#f5e7b8', '#c0392b', '#17426f', '#ffffff'][i % 5] });
+    var t0 = performance.now();
+    (function f(t) { g.clearRect(0, 0, c.width, c.height); ps.forEach(function (q) { q.vy += .35; q.x += q.vx; q.y += q.vy; q.r += .2; g.save(); g.translate(q.x, q.y); g.rotate(q.r); g.fillStyle = q.col; g.fillRect(-q.s / 2, -q.s / 2, q.s, q.s * .6); g.restore(); });
+      if (t - t0 < 4200) requestAnimationFrame(f); else g.clearRect(0, 0, c.width, c.height); })(t0);
+  }
+
+  function showResult(d) {
+    $('result').hidden = false;
+    $('winLabel').textContent = d.winner_label;
+    var when = new Date(d.drawn_at).toLocaleString();
+    $('winMeta').textContent = 'Picked at random by the computer from ' + d.entries + ' entries on ' + when + '.';
+    $('detail').textContent = d.winner_name;
+    $('detail').hidden = true; $('detailBtn').textContent = 'Show winner details (private)';
+    $('fp').textContent = 'Entry list fingerprint: ' + (d.fingerprint || '').slice(0, 16);
+  }
+
+  async function spin() {
+    if (spinning) return;
+    if (drawn && !confirm('A winner was already drawn (' + drawn.winner_label + '). Draw again? The new result will replace it on the Dive Bar.')) return;
+    var p = pool(); if (!p.length) return;
+    spinning = true; refresh(); $('spinBtn').disabled = true; $('hub').classList.remove('win'); $('result').hidden = true;
+    var ex = entrants.filter(function (e) { return excluded[e.cabin_id]; }).map(function (e) { return e.cabin_id; });
+    var res = await fetch('/api/admin/lounge/wheel/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ post: postId, exclude: ex, again: !!drawn }) });
+    var d = await res.json().catch(function () { return {}; });
+    if (!res.ok || !d.draw) { spinning = false; $('lede').textContent = 'Could not draw: ' + (d.error || res.status); refresh(); return; }
+    var win = d.draw, idx = -1;
+    p.forEach(function (e, i) { if (e.cabin_id === win.winner_cabin_id) idx = i; });
+    if (idx < 0) { spinning = false; $('lede').textContent = 'The winner was not on the wheel. Reload the page.'; return; }
+    var arc = Math.PI * 2 / p.length, jitter = (Math.random() - .5) * arc * .6;
+    var target = -Math.PI / 2 - (idx + .5) * arc + jitter, k = Math.ceil((angle - target) / (Math.PI * 2)) + 6, end = target + k * Math.PI * 2;
+    var start = angle, dur = 8000, t0 = performance.now();
+    (function frame(t) {
+      var x = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - x, 4);
+      angle = start + (end - start) * e; drawWheel();
+      var u = underPointer(); if (u) $('hubText').textContent = u.label;
+      if (x < 1) requestAnimationFrame(frame);
+      else { angle = end; drawWheel(); spinning = false; drawn = win; $('hubText').textContent = win.winner_label; $('hub').classList.add('win'); showResult(win); confetti(); refresh(); $('result').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    })(t0);
+  }
+
+  $('spinBtn').onclick = spin;
+  $('detailBtn').onclick = function () { var h = $('detail').hidden; $('detail').hidden = !h; $('detailBtn').textContent = h ? 'Hide winner details' : 'Show winner details (private)'; };
+  $('bigBtn').onclick = function () { document.body.classList.toggle('big'); };
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') document.body.classList.remove('big'); });
+  $('teamOut').onchange = function () { entrants.forEach(function (e) { if (e.team) excluded[e.cabin_id] = $('teamOut').checked; }); refresh(); };
+
+  if (!postId) { $('lede').textContent = 'Open this from the Dive Bar page: use the Winner Wheel button on a drawing post.'; return; }
+  var res = await fetch('/api/admin/lounge/wheel?post=' + encodeURIComponent(postId));
+  data = await res.json().catch(function () { return {}; });
+  if (!res.ok) { $('lede').textContent = 'Could not load that drawing.'; return; }
+  entrants = (data.entrants || []).slice().sort(function (a, b) { return a.cabin_id < b.cabin_id ? -1 : 1; });
+  var anyTeam = entrants.some(function (e) { return e.team; });
+  entrants.forEach(function (e) { if (e.team) excluded[e.cabin_id] = true; });
+  $('teamOut').checked = anyTeam;
+  drawn = data.draw || null;
+  $('lede').textContent = (data.post.title || '') + (drawn ? ' (a winner has already been drawn)' : '');
+  if (drawn) {
+    entrants.forEach(function (e) { excluded[e.cabin_id] = false; });
+    var wi = entrants.map(function (e) { return e.cabin_id; }).indexOf(drawn.winner_cabin_id);
+    refresh();
+    if (wi >= 0) { var arc = Math.PI * 2 / entrants.length; angle = -Math.PI / 2 - (wi + .5) * arc; drawWheel(); }
+    $('hubText').textContent = drawn.winner_label; $('hub').classList.add('win'); showResult(drawn);
+  } else { refresh(); }
+})();
+</script>
+</body>
+</html>

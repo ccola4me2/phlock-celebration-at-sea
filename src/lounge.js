@@ -48,6 +48,8 @@ import {
   listSignups,
   signupTotals,
   cabinSignups,
+  getDraw,
+  insertDraw,
 } from './db.js';
 import { christenPirate, previewPirate } from './pirates.js';
 import { json, parseCookies, randomToken, sha256Hex, testAddress } from './util.js';
@@ -191,6 +193,21 @@ const CSS = `
   .lg-signup .btn-cancel { background:none; border:none; color:#8a3b2b; text-decoration:underline; cursor:pointer; font:inherit; padding:.4rem; }
   .lg-signup .in { background:#e9f6ec; border:1px solid #a9d6b5; color:#1d5d33; border-radius:8px; padding:.7rem .9rem; margin:0 0 .8rem; font-weight:600; }
   .lg-signup .msg { margin-top:.7rem; font-size:.92rem; } .lg-signup .msg.err { color:#a02a1c; }
+  .lg-clue { display:flex; align-items:center; gap:1.1rem; background:#fff; border-left:5px solid var(--gold); border-radius:12px; box-shadow:var(--shadow-md); padding:1rem 1.3rem; }
+  .lg-clue .t { flex:1; min-width:0; }
+  .lg-clue b { display:block; color:var(--navy-900); font-size:1.05rem; }
+  .lg-clue span { color:var(--ink-soft); font-size:.92rem; }
+  .lg-clue .tag { display:inline-block; background:#e9f6ec; color:#1d5d33; border-radius:999px; font-size:.7rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; padding:.2rem .6rem; margin-bottom:.3rem; }
+  .lg-clue .t > span:last-child a { color:var(--navy-700); font-weight:600; }
+  @keyframes lgbob { 0%,100% { transform:translateY(0) rotate(0); } 50% { transform:translateY(-5px) rotate(4deg); } }
+  .lg-bottle { display:block; width:54px; margin:.8rem 1.4rem 0 auto; cursor:pointer; opacity:.92; }
+  .lg-bottle .bottle { display:block; animation:lgbob 3.2s ease-in-out infinite; filter:drop-shadow(0 4px 6px rgba(0,0,0,.4)); }
+  .lg-bottle:hover, .lg-bottle:focus { opacity:1; outline:none; }
+  .lg-bpop { position:fixed; inset:0; z-index:200; background:rgba(6,15,28,.72); display:flex; align-items:center; justify-content:center; padding:1rem; }
+  .lg-bpop .m { background:#fff; border-radius:18px; box-shadow:0 24px 60px rgba(0,0,0,.5); max-width:440px; width:100%; text-align:center; padding:1.4rem 1.6rem; border-top:6px solid var(--gold); }
+  .lg-bpop .m .i .bottle { display:block; margin:0 auto; animation:lgbob 3.2s ease-in-out infinite; }
+  .lg-bpop h2 { margin:.2rem 0 .4rem; font-size:1.5rem; }
+  .lg-bpop p { margin:.3rem 0 .8rem; color:var(--ink-soft); }
   .lg-release { max-height:260px; overflow:auto; border:1px solid #cdbf93; border-radius:10px; background:#fffdf6; padding:.8rem 1rem; margin-top:1.2rem; font-size:.88rem; line-height:1.5; color:var(--ink-soft); }
   .lg-release b.h { display:block; color:var(--navy-900); margin-bottom:.5rem; font-size:.95rem; }
   .lg-release p { margin:0 0 .65rem; } .lg-release p:last-child { margin-bottom:0; }
@@ -566,17 +583,20 @@ function loungePage(who, settings, posts, events, dates, links, pass, extra) {
   ${pinned}
 </div></section>
 ${linkNote}
+${bottleBanner(extra && extra.drawing, pass)}
 ${youSection}
 ${referralSection(extra && extra.refLink, (extra && extra.board) || [], extra && extra.cabin, settings, extra)}
 ${pirateSection((extra && extra.crew) || [], settings, extra, pass)}
 <section><div class="container">
   <div class="section-head"><span class="eyebrow">Latest from the PHlock</span><h2>News &amp; Newsletters</h2></div>
   <div class="grid grid-3">${postCards}</div>
+  ${bottleSlot(extra && extra.drawing, 0)}
 </div></section>
 
 <section class="bg-navy"><div class="container">
   <div class="section-head"><span class="eyebrow">What's happening</span><h2 style="color:var(--gold-light);">Drifters Schedule</h2><p class="tagline">Private events for our group. Times are local and may shift a little; this page always has the latest.</p></div>
   ${schedule}
+  ${bottleSlot(extra && extra.drawing, 1)}
 </div></section>
 
 ${dates.length || links.length ? `<section class="bg-cream-dark"><div class="container">
@@ -585,7 +605,7 @@ ${dates.length || links.length ? `<section class="bg-cream-dark"><div class="con
     <div><div class="section-head" style="text-align:left;margin:0 0 1.2rem;"><span class="eyebrow">Handy</span><h2>Documents &amp; links</h2></div>${linkList}</div>
   </div>
 </div></section>` : ''}
-${crewCards()}` + foot(who, pass);
+${crewCards()}<section style="padding:0 0 1rem;"><div class="container">${bottleSlot(extra && extra.drawing, 2)}</div></section>` + foot(who, pass);
 }
 
 // The sign-up form under a post that has a button. A guest signs up their own cabin (the one
@@ -660,8 +680,88 @@ $('su-no').onclick=function(){if(confirm('Cancel the request for this cabin?')){
 })();</script>`;
 }
 
+// ---- prize drawing: one tap enters the cabin, the computer picks one winner ----
+// A first name and last initial is what a guest sees (and what goes on the wheel): "Amoree L.".
+function wheelLabel(name) {
+  const full = String(name || '').replace(/\(.*?\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!full) return 'Guest';
+  const first = full.split(/\s*(?:&|\+|\band\b)\s*/i)[0].trim();
+  const fw = first.split(' ');
+  const given = fw[0];
+  const initialWord = fw.length > 1 ? fw[fw.length - 1] : first !== full ? full.split(' ').pop() : '';
+  return initialWord && initialWord !== given ? `${given} ${initialWord.charAt(0).toUpperCase()}.` : given;
+}
+
+// A fair pick from n choices: random 32-bit numbers, retrying the few that would favour the low numbers.
+function randomIndex(n) {
+  const max = Math.floor(0x100000000 / n) * n;
+  const buf = new Uint32Array(1);
+  do crypto.getRandomValues(buf); while (buf[0] >= max);
+  return buf[0] % n;
+}
+
+// A little message in a bottle hides on the Dive Bar home page while a drawing is open. Tapping it enters the cabin.
+function bottleSvg(w, id) {
+  return `<svg class="bottle" viewBox="0 0 90 150" width="${w}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A message in a bottle"><defs><linearGradient id="bg${id}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7fd6c2" stop-opacity=".95"/><stop offset=".5" stop-color="#b7efe2" stop-opacity=".75"/><stop offset="1" stop-color="#5fb8a6" stop-opacity=".95"/></linearGradient><linearGradient id="bp${id}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e9d9ae"/><stop offset=".5" stop-color="#fbf1d2"/><stop offset="1" stop-color="#e3cf9c"/></linearGradient></defs><g transform="rotate(-24 45 75)"><rect x="35" y="6" width="20" height="16" rx="3" fill="#b9854a"/><rect x="35" y="6" width="20" height="5" rx="2" fill="#d9a766"/><path d="M37 22 h16 v18 c0 8 20 12 20 36 v44 c0 10-8 16-18 16 h-20 c-10 0-18-6-18-16 v-44 c0-24 20-28 20-36z" fill="url(#bg${id})" stroke="#3f8f7f" stroke-width="2"/><rect x="34" y="62" width="22" height="70" rx="6" fill="url(#bp${id})" stroke="#b79a5b" stroke-width="1.2"/><path d="M34 72 h22 M34 82 h22 M34 92 h22" stroke="#c9a545" stroke-width="1" opacity=".55"/><rect x="33" y="94" width="24" height="5" fill="#a32b2b" opacity=".9"/><path d="M26 66 c-2 14-2 40 0 56" stroke="#fff" stroke-width="3.5" stroke-linecap="round" opacity=".6" fill="none"/></g><path d="M2 140 q11-8 22 0 t22 0 t22 0 t22 0" stroke="#6fd3e8" stroke-width="3" fill="none" stroke-linecap="round" opacity=".9"/></svg>`;
+}
+
+// The card at the top of the Dive Bar home page: the clue, the "you're in" note, or the winner once drawn.
+function bottleBanner(d, pass) {
+  if (!d) return '';
+  const link = `/drifters/post/${esc(d.id)}${pass ? '?s=' + encodeURIComponent(pass) : ''}`;
+  let tag = 'Giving Tuesday';
+  let head;
+  let sub;
+  if (d.draw) {
+    tag = 'We have a winner';
+    head = `The winner is ${esc(d.draw.winner_label)}!`;
+    sub = `Congratulations! Thank you to everyone who found the bottle. <a href="${link}">Read about it</a>`;
+  } else if (d.entered) {
+    head = "You found the bottle. You're in the drawing!";
+    sub = `One winner is picked at random at 8:00 PM Eastern tonight and announced right here. <a href="${link}">Details</a>`;
+  } else {
+    head = 'A message in a bottle is hiding in the Dive Bar today';
+    sub = `Find it and tap it to enter the drawing for one free book. Hint: it likes the water. <a href="${link}">How it works</a>`;
+  }
+  const script = d.draw || d.entered ? '' : `<script>(function(){var PASS=${JSON.stringify(pass || '')},POST=${JSON.stringify(d.id)},PREVIEW=${d.preview ? 'true' : 'false'},BSVG=${JSON.stringify(bottleSvg(84, 'p')).replace(/</g, '\\u003c')};
+function show(h,t){var o=document.createElement('div');o.className='lg-bpop';o.innerHTML='<div class="m"><div class="i"></div><h2></h2><p></p><button class="btn btn-gold" type="button">Back to the Dive Bar</button></div>';o.querySelector('.i').innerHTML=BSVG;o.querySelector('h2').textContent=h;o.querySelector('p').textContent=t;o.querySelector('button').onclick=function(){o.remove();if(h==='You found it!')location.reload();};o.onclick=function(e){if(e.target===o)o.querySelector('button').click();};document.body.appendChild(o);}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.lg-bottle');if(!b)return;e.preventDefault();
+if(PREVIEW){show('Admin preview','Guests tap this to enter the drawing. You are previewing without a cabin, so nothing was saved.');return;}
+fetch('/drifters/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({post:POST,guests:1,note:'',s:PASS})})
+.then(function(r){return r.json().then(function(x){return {ok:r.ok,d:x};});})
+.then(function(x){if(x.ok){show('You found it!',"You're in the Giving Tuesday book drawing. One winner is picked at random tonight at 8:00 PM Eastern and announced right here on the Dive Bar. One entry per cabin.");}else if(x.d&&x.d.error==='closed'){show('Too late, matey','The drawing has already been done. Check the Dive Bar for the winner.');}else{show('Hmm, that did not work','Please try again in a moment.');}})
+.catch(function(){show('Hmm, that did not work','Please try again in a moment.');});});
+})();</script>`;
+  return `<section style="padding:1.2rem 0 0;"><div class="container"><div class="lg-clue">${bottleSvg(46, 'c')}<div class="t"><span class="tag">${tag}</span><b>${head}</b><span>${sub}</span></div></div></div></section>${script}`;
+}
+
+// The bottle itself, tucked at the end of one section (a different one each visit). Hidden once the cabin has found it.
+function bottleSlot(d, spot) {
+  if (!d || d.draw || d.entered || d.spot !== spot) return '';
+  return `<span class="lg-bottle" role="button" tabindex="0" aria-label="A message in a bottle">${bottleSvg(54, 's' + spot)}</span>`;
+}
+
+function drawingBlock(post, e, pass) {
+  const draw = e.draw;
+  const youWon = !!(draw && e.cabin && e.cabin.id === draw.winner_cabin_id);
+  const win = draw ? `<div class="in" style="margin:0 0 .8rem;font-size:1.05rem;">&#127881; ${youWon ? 'That is you! You won! Your book will be waiting for you at registration on the ship.' : 'The winner is <b>' + esc(draw.winner_label) + '</b>. Congratulations!'}</div>` : '';
+  if (e.admin && !e.cabin) {
+    const t = e.totals || { cabins: 0 };
+    return `<section id="signup" class="card lg-signup"><span class="tag">Prize drawing</span><h2>Find the bottle to enter</h2>${win}<p class="cab">Admin preview. Guests enter by tapping the hidden bottle on the Dive Bar home page (no button here). So far: <b>${t.cabins || 0}</b> cabin${t.cabins === 1 ? '' : 's'} entered. Pick the winner on the <a href="/admin/wheel?post=${esc(post.id)}">Winner Wheel</a>.</p></section>`;
+  }
+  if (!e.cabin) return '';
+  const su = e.signup;
+  const body = draw
+    ? `<p class="cab">The drawing is closed.${su ? ' You were in it. Thank you for playing!' : ''}</p>`
+    : su
+      ? '<div class="in">&#127881; You found the bottle. You\'re in the drawing! Good luck.</div>'
+      : `<p class="cab">There is no button for this one. A message in a bottle is hiding somewhere on the Dive Bar today. Find it, tap it, and your cabin is entered. Hint: it likes the water.</p><p><a class="btn btn-gold" href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">Go hunting</a></p>`;
+  return `<section id="signup" class="card lg-signup"><span class="tag">Prize drawing</span><h2>Find the bottle to enter</h2>${win}${body}</section>`;
+}
+
 function signupBlock(post, extra, pass) {
   if (!post.signup_label) return '';
+  if (post.signup_mode === 'drawing') return drawingBlock(post, extra || {}, pass);
   const e = extra || {};
   const optList = parseOptions(post.signup_options);
   if (optList.length) return optionsBlock(post, optList, e, pass);
@@ -860,15 +960,20 @@ export async function handleLounge(request, env, url) {
     const rawGuests = body.guests;
     const guests = typeof rawGuests === 'number' || (typeof rawGuests === 'string' && /^\d{1,2}$/.test(rawGuests.trim())) ? Math.floor(Number(rawGuests)) : NaN;
     if (!(guests >= 0 && guests <= 6)) return json({ error: 'bad_request' }, 400);
+    // A prize drawing is one entry per cabin and closes once the winner has been drawn.
+    if (post.signup_mode === 'drawing') {
+      if (guests > 1) return json({ error: 'bad_request' }, 400);
+      if (await getDraw(env.DB, post.id)) return json({ error: 'closed' }, 409);
+    }
     const hadSignup = await getSignup(env.DB, post.id, cabin.id);
     if (guests === 0) {
       await deleteSignup(env.DB, post.id, cabin.id);
-      if (hadSignup) await confirmToGuest(env, post, cabin, [], '', 'cancelled');
+      if (hadSignup && post.signup_mode !== 'drawing') await confirmToGuest(env, post, cabin, [], '', 'cancelled');
       return json({ ok: true, guests: 0 });
     }
     const hcNote = clip(body.note, 200);
     await saveSignup(env.DB, { id: crypto.randomUUID(), post_id: post.id, cabin_id: cabin.id, guests, note: hcNote, now: Date.now() });
-    await confirmToGuest(env, post, cabin, [], hcNote, hadSignup ? 'changed' : 'new', { guests });
+    if (post.signup_mode !== 'drawing') await confirmToGuest(env, post, cabin, [], hcNote, hadSignup ? 'changed' : 'new', { guests });
     return json({ ok: true, guests });
   }
 
@@ -949,7 +1054,7 @@ export async function handleLounge(request, env, url) {
     if (post.signup_label) {
       const cabin = who.cabin_id ? await getCabin(env.DB, who.cabin_id) : null;
       const totals = who.admin && !cabin ? (await signupTotals(env.DB))[post.id] : null;
-      extra = { admin: !!who.admin, cabin, totals, signup: cabin ? await getSignup(env.DB, post.id, cabin.id) : null };
+      extra = { admin: !!who.admin, cabin, totals, signup: cabin ? await getSignup(env.DB, post.id, cabin.id) : null, draw: post.signup_mode === 'drawing' ? await getDraw(env.DB, post.id) : null };
     }
     return html(postPage(who.name, post, pass, extra));
   }
@@ -986,7 +1091,15 @@ export async function handleLounge(request, env, url) {
   if (cabin) {
     try { signed = await cabinSignups(env.DB, cabin.id); } catch { /* the card still renders */ }
   }
-  const extra = { cabin, subs, admin: !!who.admin, sub: clip(url.searchParams.get('sub'), 8), refLink, board, crew, signed };
+  // An open prize drawing (published, no winner yet) hides a message in a bottle on this page.
+  let drawing = null;
+  try {
+    const dp = posts.find((p) => p.published && p.signup_mode === 'drawing');
+    if (dp && (cabin || who.admin)) {
+      drawing = { id: dp.id, title: dp.title, entered: !!(cabin && signed[dp.id]), draw: await getDraw(env.DB, dp.id), spot: Math.floor(Math.random() * 3), preview: !cabin };
+    }
+  } catch { /* the page still renders without the bottle */ }
+  const extra = { cabin, subs, admin: !!who.admin, sub: clip(url.searchParams.get('sub'), 8), refLink, board, crew, signed, drawing };
   return html(loungePage(who.name, settings, posts.filter((p) => p.published || who.admin), events, dates, links, pass, extra));
 }
 
@@ -1223,6 +1336,7 @@ function cleanRow(type, b) {
     if (b.signup_options !== undefined) row.signup_options = clip(b.signup_options, 4000);
     if (b.signup_release !== undefined) row.signup_release = clip(b.signup_release, 8000);
     if (b.image_alt !== undefined) row.image_alt = clip(b.image_alt, 300);
+    if (b.signup_mode !== undefined) row.signup_mode = b.signup_mode === true || b.signup_mode === 'drawing' ? 'drawing' : '';
     if (b.signup_min !== undefined) { const n = parseInt(b.signup_min, 10); row.signup_min = n >= 1 && n <= 99 ? n : null; }
     if (b.image_url !== undefined) {
       const u = clip(b.image_url, 500);
@@ -1294,6 +1408,17 @@ export async function handleLoungeAdmin(request, env, url) {
       return new Response(lines.join('\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="dive-bar-signups.csv"', 'Cache-Control': 'no-store' } });
     }
     return json({ post: { id: post.id, title: post.title }, signups: rows });
+  }
+
+  // The Winner Wheel: who is in a drawing, and the result if it has been done.
+  if (path === '/api/admin/lounge/wheel' && method === 'GET') {
+    const id = clip(url.searchParams.get('post'), 60);
+    const post = id && (await getLoungeRow(env.DB, 'posts', id));
+    if (!post) return json({ error: 'not_found' }, 404);
+    const [rows, settings, draw] = await Promise.all([listSignups(env.DB, id), getLoungeSettings(env.DB), getDraw(env.DB, id)]);
+    const team = new Set(String(settings.draw_team_cabins || '').split(',').map((s) => s.trim()).filter(Boolean));
+    const entrants = rows.map((r) => ({ cabin_id: r.cabin_id, label: wheelLabel(r.name), name: r.name || '', cabin_number: r.cabin_number || '', team: team.has(String(r.cabin_number || '').trim()) }));
+    return json({ post: { id: post.id, title: post.title, mode: post.signup_mode || '', image_url: post.image_url || '' }, entrants, draw });
   }
 
   if (path === '/api/admin/lounge' && method === 'GET') {
@@ -1369,6 +1494,25 @@ export async function handleLoungeAdmin(request, env, url) {
     const subs = test ? [{ email: testAddress(env, admin), token: 'test' }] : await listSubscribers(env.DB);
     if (!subs.length) return json({ ok: true, sent: 0, failed: 0 });
     return json(Object.assign({ ok: true, to: test ? testAddress(env, admin) : undefined }, await emailUpdate(env, type, row, subs, test)));
+  }
+
+  // Draw the winner. The computer picks at random at this moment and the pick is saved; the wheel on the page only
+  // shows it. A second draw is refused unless the admin explicitly asks to draw again.
+  if (path === '/api/admin/lounge/wheel/draw') {
+    const id = clip(body.post, 60);
+    const post = id && (await getLoungeRow(env.DB, 'posts', id));
+    if (!post || post.signup_mode !== 'drawing') return json({ error: 'not_a_drawing' }, 400);
+    const prev = await getDraw(env.DB, id);
+    if (prev && body.again !== true) return json({ ok: true, already: true, draw: prev });
+    const rows = await listSignups(env.DB, id);
+    const exclude = new Set(Array.isArray(body.exclude) ? body.exclude.map((x) => clip(x, 60)) : []);
+    const pool = rows.filter((r) => !exclude.has(r.cabin_id));
+    if (!pool.length) return json({ error: 'no_entries' }, 400);
+    const pick = pool[randomIndex(pool.length)];
+    const fingerprint = await sha256Hex(pool.map((r) => r.cabin_id).sort().join(','));
+    const draw = { id: crypto.randomUUID(), post_id: id, drawn_at: Date.now(), drawn_by: admin.email, winner_cabin_id: pick.cabin_id, winner_label: wheelLabel(pick.name), winner_name: pick.name || '', entries: pool.length, excluded: rows.length - pool.length, fingerprint };
+    await insertDraw(env.DB, draw);
+    return json({ ok: true, draw });
   }
 
   const m = /^\/api\/admin\/lounge\/(posts|events|dates|links)(?:\/(delete))?$/.exec(path);

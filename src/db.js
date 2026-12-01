@@ -150,6 +150,19 @@ export async function ensureSchema(db) {
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_lounge_subs_cabin_email ON lounge_subscribers(cabin_id, email)`,
     `CREATE INDEX IF NOT EXISTS idx_lounge_subs_token ON lounge_subscribers(token)`,
     // Addresses that clicked unsubscribe: never added back from the cabin list, only by their own sign-up.
+    // The result of a prize drawing: who won, when, and how many were in the pool. One row per draw.
+    `CREATE TABLE IF NOT EXISTS lounge_draws (
+      id TEXT PRIMARY KEY,
+      post_id TEXT NOT NULL,
+      drawn_at INTEGER NOT NULL,
+      drawn_by TEXT,
+      winner_cabin_id TEXT,
+      winner_label TEXT,
+      winner_name TEXT,
+      entries INTEGER NOT NULL DEFAULT 0,
+      excluded INTEGER NOT NULL DEFAULT 0,
+      fingerprint TEXT
+    )`,
     `CREATE TABLE IF NOT EXISTS lounge_optouts (
       email TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
@@ -224,6 +237,8 @@ export async function ensureSchema(db) {
     'ALTER TABLE lounge_signups ADD COLUMN agreed_at INTEGER',
     // What a post's picture says in words, shown where an email program blocks the picture.
     'ALTER TABLE lounge_posts ADD COLUMN image_alt TEXT',
+    // 'drawing' turns a sign-up post into a one-tap prize drawing (one entry per cabin, one winner).
+    'ALTER TABLE lounge_posts ADD COLUMN signup_mode TEXT',
     // A schedule entry can carry a button (e.g. Sign up) that links to a Dive Bar post or a page.
     'ALTER TABLE lounge_events ADD COLUMN link_label TEXT',
     'ALTER TABLE lounge_events ADD COLUMN link_url TEXT',
@@ -717,7 +732,7 @@ export function bumpShortLink(db, code, ts) {
 
 // ---- Drifters Lounge content (one generic CRUD over four small tables) ----
 export const LOUNGE_TYPES = {
-  posts: { table: 'lounge_posts', cols: ['title', 'body', 'post_date', 'published', 'image_url', 'signup_label', 'signup_options', 'signup_release', 'signup_min', 'image_alt'], order: 'post_date DESC, created_at DESC' },
+  posts: { table: 'lounge_posts', cols: ['title', 'body', 'post_date', 'published', 'image_url', 'signup_label', 'signup_options', 'signup_release', 'signup_min', 'image_alt', 'signup_mode'], order: 'post_date DESC, created_at DESC' },
   events: { table: 'lounge_events', cols: ['day', 'start_time', 'title', 'detail', 'day_label', 'link_label', 'link_url'], order: 'day ASC, start_time ASC, created_at ASC' },
   dates: { table: 'lounge_dates', cols: ['due_date', 'title', 'detail'], order: 'due_date ASC, created_at ASC' },
   links: { table: 'lounge_links', cols: ['title', 'note', 'url', 'sort_order'], order: 'sort_order ASC, created_at ASC' },
@@ -891,4 +906,17 @@ export async function pendingCabinEmails(db) {
 
 export function setPostEmailed(db, id, ts) {
   return db.prepare('UPDATE lounge_posts SET emailed_at = ? WHERE id = ?').bind(ts, id).run();
+}
+
+// ---- prize drawings ----
+/** The latest drawing for a post, or null if none has been done. */
+export function getDraw(db, postId) {
+  return db.prepare('SELECT * FROM lounge_draws WHERE post_id = ? ORDER BY drawn_at DESC LIMIT 1').bind(postId).first();
+}
+
+export function insertDraw(db, d) {
+  return db
+    .prepare('INSERT INTO lounge_draws (id, post_id, drawn_at, drawn_by, winner_cabin_id, winner_label, winner_name, entries, excluded, fingerprint) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .bind(d.id, d.post_id, d.drawn_at, d.drawn_by || '', d.winner_cabin_id, d.winner_label, d.winner_name || '', d.entries, d.excluded || 0, d.fingerprint || '')
+    .run();
 }
