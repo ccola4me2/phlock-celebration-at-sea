@@ -163,6 +163,21 @@ export async function ensureSchema(db) {
       excluded INTEGER NOT NULL DEFAULT 0,
       fingerprint TEXT
     )`,
+    // Every confirmation PDF kept with a cabin. The file itself is in private storage under r2_key.
+    `CREATE TABLE IF NOT EXISTS cabin_files (
+      id TEXT PRIMARY KEY,
+      cabin_id TEXT NOT NULL,
+      booking_id TEXT,
+      r2_key TEXT NOT NULL,
+      filename TEXT,
+      size INTEGER,
+      uploaded_by TEXT,
+      uploaded_at INTEGER NOT NULL,
+      total_cents INTEGER,
+      paid_cents INTEGER,
+      due_cents INTEGER
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_cabin_files_cabin ON cabin_files(cabin_id)`,
     `CREATE TABLE IF NOT EXISTS lounge_optouts (
       email TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
@@ -239,6 +254,12 @@ export async function ensureSchema(db) {
     'ALTER TABLE lounge_posts ADD COLUMN image_alt TEXT',
     // 'drawing' turns a sign-up post into a one-tap prize drawing (one entry per cabin, one winner).
     'ALTER TABLE lounge_posts ADD COLUMN signup_mode TEXT',
+    // What a cabin's booking costs and what has been paid (admin only): read from the cruise line's confirmation,
+    // or typed. paid_full is the by-hand "paid in full" tick for a cabin with no amounts.
+    'ALTER TABLE cabins ADD COLUMN total_cents INTEGER',
+    'ALTER TABLE cabins ADD COLUMN paid_cents INTEGER',
+    'ALTER TABLE cabins ADD COLUMN paid_as_of TEXT',
+    'ALTER TABLE cabins ADD COLUMN paid_full INTEGER NOT NULL DEFAULT 0',
     // A schedule entry can carry a button (e.g. Sign up) that links to a Dive Bar post or a page.
     'ALTER TABLE lounge_events ADD COLUMN link_label TEXT',
     'ALTER TABLE lounge_events ADD COLUMN link_url TEXT',
@@ -417,7 +438,7 @@ export async function listDripDue(db, now, limit = 50) {
 }
 
 // ---- cabins ----
-const CABIN_FIELDS = ['name', 'email', 'res_number', 'cabin_type', 'cabin_number', 'drifter', 'notes', 'tc', 'status'];
+const CABIN_FIELDS = ['name', 'email', 'res_number', 'cabin_type', 'cabin_number', 'drifter', 'notes', 'tc', 'status', 'total_cents', 'paid_cents', 'paid_as_of', 'paid_full'];
 
 export function insertCabin(db, c) {
   return db
@@ -919,4 +940,36 @@ export function insertDraw(db, d) {
     .prepare('INSERT INTO lounge_draws (id, post_id, drawn_at, drawn_by, winner_cabin_id, winner_label, winner_name, entries, excluded, fingerprint) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .bind(d.id, d.post_id, d.drawn_at, d.drawn_by || '', d.winner_cabin_id, d.winner_label, d.winner_name || '', d.entries, d.excluded || 0, d.fingerprint || '')
     .run();
+}
+
+// ---- confirmation PDFs kept with a cabin ----
+export function insertCabinFile(db, f) {
+  return db
+    .prepare('INSERT INTO cabin_files (id, cabin_id, booking_id, r2_key, filename, size, uploaded_by, uploaded_at, total_cents, paid_cents, due_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(f.id, f.cabin_id, f.booking_id || '', f.r2_key, f.filename || '', f.size || 0, f.uploaded_by || '', f.uploaded_at, f.total_cents == null ? null : f.total_cents, f.paid_cents == null ? null : f.paid_cents, f.due_cents == null ? null : f.due_cents)
+    .run();
+}
+
+export async function listAllCabinFiles(db) {
+  const rows = await db.prepare('SELECT * FROM cabin_files ORDER BY uploaded_at DESC LIMIT 3000').all();
+  return rows.results || [];
+}
+
+export async function listFilesForCabin(db, cabinId) {
+  const rows = await db.prepare('SELECT * FROM cabin_files WHERE cabin_id = ? ORDER BY uploaded_at DESC').bind(cabinId).all();
+  return rows.results || [];
+}
+
+export function getCabinFile(db, id) {
+  return db.prepare('SELECT * FROM cabin_files WHERE id = ?').bind(id).first();
+}
+
+export function deleteCabinFile(db, id) {
+  return db.prepare('DELETE FROM cabin_files WHERE id = ?').bind(id).run();
+}
+
+/** How many cabin rows still point at this stored file. */
+export async function countFilesWithKey(db, key) {
+  const r = await db.prepare('SELECT COUNT(*) AS n FROM cabin_files WHERE r2_key = ?').bind(key).first();
+  return (r && r.n) || 0;
 }

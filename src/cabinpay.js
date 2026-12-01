@@ -1,0 +1,174 @@
+// What has been paid on each cabin, read from the cruise line's own booking confirmation.
+//
+// The agent copy of a Margaritaville at Sea booking says what the booking costs and what has been paid. An admin drops
+// the PDF on the Cabins page; it is read here (src/pdftext.js and src/masconfirmation.js are the same readers the CTT
+// portal uses), matched to our cabins by cabin number, shown for review, and only then applied. Applying saves three
+// numbers on the cabin (total, paid, as of when) and keeps the PDF itself, privately, with that cabin. Every upload is
+// kept, so a cabin has a small payment history.
+//
+//   POST /api/admin/cabins/confirmation/read     body = the PDF. Reads and compares. Saves nothing.
+//   POST /api/admin/cabins/confirmation/apply    body = the PDF, ?rooms=7326,7327 &name=file.pdf. Saves and files it.
+//   GET  /api/admin/cabins/file?id=              opens a kept PDF (admins only)
+//   POST /api/admin/cabins/file/delete           { id }
+//
+// The PDF also holds guests' dates of birth, emails and phone numbers and the agent's commission. None of that is
+// copied anywhere by this code; it only lives inside the file, which is private and opens only for a signed-in admin.
+
+import { json } from './util.js';
+import { requireAdmin } from './auth.js';
+import { pdfRead } from './pdftext.js';
+import { parseMasAgentCopy } from './masconfirmation.js';
+import { ensureSchema, listCabins, updateCabin, insertCabinFile, getCabinFile, deleteCabinFile, countFilesWithKey, listFilesForCabin } from './db.js';
+
+const MAX_BYTES = 10 * 1024 * 1024;
+// This site is for one sailing. A confirmation for another date is almost certainly the wrong file.
+const SAIL_DATE = '2027-06-26';
+
+const clip = (s, n) => String(s == null ? '' : s).trim().slice(0, n);
+const norm = (s) => String(s || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
+/** The uploaded PDF, read. Returns { error, status } or { buf, read }. */
+async function readUpload(request) {
+  const buf = await request.arrayBuffer().catch(() => null);
+  if (!buf || !buf.byteLength) return { error: 'No file arrived.', status: 400 };
+  if (buf.byteLength > MAX_BYTES) return { error: 'That file is larger than 10MB, which is bigger than any confirmation.', status: 400 };
+  const file = await pdfRead(buf);
+  if (file.encryption === 'password' || file.encryption === 'unsupported') {
+    return { error: 'That PDF is locked, so it cannot be read. Download it again from the booking system.', status: 400 };
+  }
+  if ((file.text || '').trim().length < 40) {
+    return { error: file.images > 0 ? 'That PDF is only a picture of a page, such as a scan, so there is no text to read. Download the confirmation itself.' : 'Nothing could be read from that file.', status: 400 };
+  }
+  const read = parseMasAgentCopy(file.text);
+  if (!read.ok) return { error: read.reason, status: 400 };
+  if (!read.rooms.length) return { error: 'No stateroom could be found in that confirmation.', status: 400 };
+  return { buf, read };
+}
+
+/**
+ * Lines up each stateroom in the confirmation with one of our cabins and says what would change.
+ * With one stateroom the booking's money is the cabin's. With several, the booking's total and payments are shared out
+ * by each stateroom's price, because the cruise line takes the payments for the whole booking.
+ */
+export function planRooms(read, cabins) {
+  const subs = read.rooms.map((r) => (Number(r.subtotalCents) > 0 ? Number(r.subtotalCents) : 0));
+  const subSum = subs.reduce((a, b) => a + b, 0);
+  const multi = read.rooms.length > 1;
+  const shared = multi && read.totalCents !== null;
+  const share = (i) => (subSum > 0 ? subs[i] / subSum : 1 / read.rooms.length);
+  return read.rooms.map((room, i) => {
+    const cabin = cabins.find((c) => String(c.cabin_number || '').trim() === String(room.cabin).trim()) || null;
+    const total = !multi ? read.totalCents : shared ? Math.round(read.totalCents * share(i)) : room.subtotalCents;
+    const paid = !multi ? read.paidCents : shared && read.paidCents !== null ? Math.round(read.paidCents * share(i)) : null;
+    const warn = [];
+    let state = 'ok';
+    if (read.cancelled) { state = 'cancelled'; warn.push('This booking says it is cancelled. Nothing is changed for a cancelled booking; check the cabin yourself.'); }
+    else if (!cabin) { state = 'not_found'; warn.push(`Cabin ${room.cabin} is not on our cabin list.`); }
+    else {
+      if (cabin.status === 'available') warn.push('Our list shows this cabin as Available, but the cruise line has a booking on it.');
+      if (cabin.res_number && norm(cabin.res_number) !== norm(read.bookingId)) { state = 'res_mismatch'; warn.push(`Our list has reservation ${cabin.res_number} on this cabin, and this confirmation is booking ${read.bookingId}.`); }
+    }
+    if (multi && shared) warn.push('This booking has more than one cabin, so its money is shared out by cabin price.');
+    if (total === null || total === undefined) warn.push('A total could not be found for this cabin.');
+    return {
+      cabin_number: room.cabin, category: room.category, guests: room.guests, state, warn,
+      cabin_id: cabin ? cabin.id : null, cabin_name: cabin ? cabin.name : '',
+      current: cabin ? { total_cents: cabin.total_cents == null ? null : cabin.total_cents, paid_cents: cabin.paid_cents == null ? null : cabin.paid_cents, paid_full: cabin.paid_full ? 1 : 0, as_of: cabin.paid_as_of || '' } : null,
+      next: { total_cents: total === undefined ? null : total, paid_cents: paid === undefined ? null : paid, due_cents: total != null && paid != null ? Math.max(0, total - paid) : null },
+    };
+  });
+}
+
+function bookingSummary(read) {
+  return {
+    bookingId: read.bookingId, bookingDate: read.bookingDate, bookedBy: read.bookedBy, itinerary: read.itinerary, ship: read.ship,
+    departDate: read.departDate, returnDate: read.returnDate, cancelled: read.cancelled, guestsTotal: read.guestsTotal,
+    totalCents: read.totalCents, paidCents: read.paidCents, dueCents: read.dueCents,
+    enhancements: (read.enhancements || []).map((e) => ({ name: e.name, qty: e.qty, totalCents: e.totalCents })), warnings: read.warnings || [],
+  };
+}
+
+export async function handleConfirmationRead(request, env) {
+  const admin = await requireAdmin(request, env);
+  if (!admin) return json({ error: 'unauthorized' }, 401);
+  await ensureSchema(env.DB);
+  const got = await readUpload(request);
+  if (got.error) return json({ error: got.error }, got.status);
+  const cabins = await listCabins(env.DB, {});
+  const warnings = [];
+  if (got.read.departDate && got.read.departDate !== SAIL_DATE) warnings.push(`This confirmation is for a sailing on ${got.read.departDate}, not ${SAIL_DATE}. It is probably the wrong file.`);
+  return json({ ok: true, booking: bookingSummary(got.read), rooms: planRooms(got.read, cabins), warnings, storage: !!env.DOCS });
+}
+
+export async function handleConfirmationApply(request, env, url) {
+  const admin = await requireAdmin(request, env);
+  if (!admin) return json({ error: 'unauthorized' }, 401);
+  await ensureSchema(env.DB);
+  const got = await readUpload(request);
+  if (got.error) return json({ error: got.error }, got.status);
+  const read = got.read;
+  if (read.departDate && read.departDate !== SAIL_DATE) return json({ error: `This confirmation is for a sailing on ${read.departDate}, not ${SAIL_DATE}.` }, 400);
+  const want = new Set(String(url.searchParams.get('rooms') || '').split(',').map((s) => s.trim()).filter(Boolean));
+  if (!want.size) return json({ error: 'No cabin was chosen.' }, 400);
+  const cabins = await listCabins(env.DB, {});
+  const plan = planRooms(read, cabins);
+  const doing = plan.filter((p) => want.has(String(p.cabin_number)) && p.cabin_id && p.state !== 'cancelled' && p.state !== 'not_found');
+  if (!doing.length) return json({ error: 'None of the chosen cabins can be updated.' }, 400);
+  // Keep the PDF first, so a cabin never says "paid" with no document behind it when storage is on.
+  let key = '';
+  if (env.DOCS) {
+    key = `confirmations/${read.bookingId}/${Date.now()}-${crypto.randomUUID()}.pdf`;
+    try {
+      await env.DOCS.put(key, got.buf, { httpMetadata: { contentType: 'application/pdf' }, customMetadata: { booking: String(read.bookingId), by: admin.email } });
+    } catch (e) {
+      console.error('confirmation put failed', String((e && e.message) || e));
+      return json({ error: 'The PDF could not be stored, so nothing was changed. Please try again.' }, 502);
+    }
+  }
+  const filename = clip(url.searchParams.get('name'), 150) || `${read.bookingId}.pdf`;
+  const now = Date.now();
+  const applied = [];
+  for (const p of doing) {
+    await updateCabin(env.DB, p.cabin_id, { total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, paid_as_of: today(), paid_full: 0 });
+    if (key) await insertCabinFile(env.DB, { id: crypto.randomUUID(), cabin_id: p.cabin_id, booking_id: String(read.bookingId), r2_key: key, filename, size: got.buf.byteLength, uploaded_by: admin.email, uploaded_at: now, total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, due_cents: p.next.due_cents });
+    applied.push(String(p.cabin_number));
+  }
+  return json({ ok: true, applied, stored: !!key });
+}
+
+export async function handleCabinFile(request, env, url) {
+  const admin = await requireAdmin(request, env);
+  if (!admin) return json({ error: 'unauthorized' }, 401);
+  await ensureSchema(env.DB);
+  const row = await getCabinFile(env.DB, clip(url.searchParams.get('id'), 60));
+  if (!row) return json({ error: 'not_found' }, 404);
+  if (!env.DOCS) return json({ error: 'File storage is not connected.' }, 503);
+  const obj = await env.DOCS.get(row.r2_key);
+  if (!obj) return json({ error: 'That file is no longer in storage.' }, 404);
+  const safe = String(row.filename || 'confirmation.pdf').replace(/[^A-Za-z0-9._ -]/g, '_');
+  return new Response(obj.body, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${safe}"`, 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' } });
+}
+
+export async function handleCabinFileDelete(request, env) {
+  const admin = await requireAdmin(request, env);
+  if (!admin) return json({ error: 'unauthorized' }, 401);
+  await ensureSchema(env.DB);
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'bad_request' }, 400); }
+  const row = await getCabinFile(env.DB, clip(body.id, 60));
+  if (!row) return json({ error: 'not_found' }, 404);
+  await deleteCabinFile(env.DB, row.id);
+  // The same PDF can sit on two cabins (one booking, two staterooms), so it is only removed when nobody points at it.
+  if (env.DOCS && !(await countFilesWithKey(env.DB, row.r2_key))) await env.DOCS.delete(row.r2_key).catch(() => {});
+  return json({ ok: true });
+}
+
+/** When a cabin is deleted from the list, its PDFs go with it. */
+export async function removeCabinFiles(env, cabinId) {
+  const rows = await listFilesForCabin(env.DB, cabinId);
+  for (const r of rows) {
+    await deleteCabinFile(env.DB, r.id);
+    if (env.DOCS && !(await countFilesWithKey(env.DB, r.r2_key))) await env.DOCS.delete(r.r2_key).catch(() => {});
+  }
+}

@@ -2,8 +2,9 @@
 // Google Doc). List/save/delete plus a bulk paste-import.
 
 import { requireAdmin } from './auth.js';
-import { ensureSchema, listSignupEvents, insertCabin, listCabins, listCabinNumbers, updateCabin, updateCabinsByNumber, deleteCabin, setStatusForUnnamed, renameCabinType } from './db.js';
+import { ensureSchema, listSignupEvents, insertCabin, listCabins, listCabinNumbers, updateCabin, updateCabinsByNumber, deleteCabin, setStatusForUnnamed, renameCabinType, listAllCabinFiles } from './db.js';
 import { json } from './util.js';
+import { removeCabinFiles } from './cabinpay.js';
 
 function clip(s, n) {
   return String(s == null ? '' : s).trim().slice(0, n);
@@ -43,6 +44,31 @@ function cleanEmails(v) {
   return [...new Set(parts)].slice(0, 4).join(', ');
 }
 
+/** Dollars as typed ("2,182.80") to cents: null when blank, NaN when it is not an amount. */
+function moneyCents(v) {
+  const s = String(v == null ? '' : v).replace(/[$,\s]/g, '');
+  if (s === '') return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return NaN;
+  return Math.min(Math.round(Number(s) * 100), 100000000);
+}
+
+const todayEt = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
+/** Finishes the payment fields of a save: refuses a bad amount, and "paid in full" fills in the paid amount from the total. */
+async function finishPay(env, id, body, f) {
+  if (f.total_cents !== undefined && Number.isNaN(f.total_cents)) return 'Please type the cabin total as dollars, like 2,182.80.';
+  if (f.paid_cents !== undefined && Number.isNaN(f.paid_cents)) return 'Please type what has been paid as dollars, like 400.00.';
+  if (body.total === undefined && body.paid === undefined && body.paid_full === undefined) return null;
+  let total = f.total_cents;
+  if (total === undefined && id) {
+    const row = await env.DB.prepare('SELECT total_cents FROM cabins WHERE id = ?').bind(id).first();
+    total = row ? row.total_cents : null;
+  }
+  if (f.paid_full && total) f.paid_cents = total;
+  f.paid_as_of = todayEt();
+  return null;
+}
+
 function cabinFromBody(b, partial = false) {
   const has = (k) => !partial || b[k] !== undefined;
   const f = {};
@@ -54,6 +80,9 @@ function cabinFromBody(b, partial = false) {
   if (has('drifter')) f.drifter = normDrifter(b.drifter);
   if (has('notes')) f.notes = clip(b.notes, 2000);
   if (has('tc')) f.tc = truthy(b.tc);
+  if (b.total !== undefined) f.total_cents = moneyCents(b.total);
+  if (b.paid !== undefined) f.paid_cents = moneyCents(b.paid);
+  if (b.paid_full !== undefined) f.paid_full = truthy(b.paid_full);
   // Status only when the caller sent one (never reset it by accident).
   if (b.status !== undefined) f.status = normStatus(b.status);
   return f;
@@ -96,7 +125,14 @@ export async function handleListCabins(request, env, url) {
     events = [];
   }
   if (q.get('format') === 'csv') {
-    const cols = ['cabin_number', 'cabin_type', 'status', 'name', 'email', 'res_number', 'drifter', 'notes'];
+    const dollars = (c) => (c == null ? '' : (c / 100).toFixed(2));
+    for (const c of cabins) {
+      c.total = dollars(c.total_cents);
+      c.paid = dollars(c.paid_cents);
+      c.balance = c.total_cents != null && c.paid_cents != null ? dollars(Math.max(0, c.total_cents - c.paid_cents)) : '';
+      c.paid_in_full = c.paid_full || (c.total_cents > 0 && c.paid_cents >= c.total_cents) ? 'yes' : '';
+    }
+    const cols = ['cabin_number', 'cabin_type', 'status', 'name', 'email', 'res_number', 'drifter', 'total', 'paid', 'balance', 'paid_in_full', 'notes'];
     const esc = (v) => {
       const s = String(v == null ? '' : v);
       return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -114,6 +150,18 @@ export async function handleListCabins(request, env, url) {
       },
     });
   }
+  // The PDFs kept with each cabin (names and dates only; the files open through their own admin route).
+  try {
+    const files = await listAllCabinFiles(env.DB);
+    const by = new Map();
+    for (const f of files) {
+      if (!by.has(f.cabin_id)) by.set(f.cabin_id, []);
+      by.get(f.cabin_id).push({ id: f.id, filename: f.filename, uploaded_at: f.uploaded_at, uploaded_by: f.uploaded_by, total_cents: f.total_cents, paid_cents: f.paid_cents });
+    }
+    for (const c of cabins) c.files = by.get(c.id) || [];
+  } catch {
+    for (const c of cabins) c.files = [];
+  }
   return json({ cabins, events });
 }
 
@@ -130,14 +178,23 @@ export async function handleSaveCabin(request, env) {
   const id = clip(body.id, 60);
   if (body.email !== undefined && cleanEmails(body.email) === null) return json({ error: 'That email address does not look right.' }, 400);
   if (id) {
-    await updateCabin(env.DB, id, cabinFromBody(body, true));
+    const f = cabinFromBody(body, true);
+    const bad = await finishPay(env, id, body, f);
+    if (bad) return json({ error: bad }, 400);
+    await updateCabin(env.DB, id, f);
     return json({ ok: true, id });
   }
   const newId = crypto.randomUUID();
+  const nf = cabinFromBody(body);
+  const nbad = await finishPay(env, null, body, nf);
+  if (nbad) return json({ error: nbad }, 400);
   await insertCabin(
     env.DB,
-    Object.assign({ id: newId, created_at: Date.now() }, CABIN_DEFAULTS, cabinFromBody(body))
+    Object.assign({ id: newId, created_at: Date.now() }, CABIN_DEFAULTS, nf)
   );
+  const pay = {};
+  for (const k of ['total_cents', 'paid_cents', 'paid_as_of', 'paid_full']) if (nf[k] !== undefined) pay[k] = nf[k];
+  if (Object.keys(pay).length) await updateCabin(env.DB, newId, pay);
   return json({ ok: true, id: newId });
 }
 
@@ -153,6 +210,7 @@ export async function handleDeleteCabin(request, env) {
   }
   const id = clip(body.id, 60);
   if (!id) return json({ error: 'missing_id' }, 400);
+  await removeCabinFiles(env, id).catch(() => {});
   await deleteCabin(env.DB, id);
   return json({ ok: true });
 }
@@ -200,6 +258,10 @@ export async function handleBulkUpdateCabins(request, env) {
   delete f.res_number;
   delete f.cabin_number;
   delete f.tc;
+  delete f.total_cents;
+  delete f.paid_cents;
+  delete f.paid_as_of;
+  delete f.paid_full;
   if (!Object.keys(f).length) return json({ error: 'no_fields' }, 400);
   const r = await updateCabinsByNumber(env.DB, nums, f);
   return json({ ok: true, updated: r.updated, not_found: r.notFound });

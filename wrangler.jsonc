@@ -17,6 +17,10 @@
       "database_id": "9e1af854-0dd2-480e-8040-3796d0468c5e"
     }
   ],
+  // Private storage for the cruise line's confirmation PDFs kept with each cabin (admins only, never public).
+  "r2_buckets": [
+    { "binding": "DOCS", "bucket_name": "phc-confirmations" }
+  ],
   "triggers": {
     // Daily at 14:00 UTC (10am Eastern during DST, 9am otherwise): drip sends.
     "crons": ["0 14 * * *"]

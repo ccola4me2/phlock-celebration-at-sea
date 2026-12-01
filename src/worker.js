@@ -26,6 +26,7 @@ import {
   handleRenameCabinType,
 } from './cabins.js';
 import { handleUnsubscribe, handleDripAdmin, runDrip } from './drip.js';
+import { handleConfirmationRead, handleConfirmationApply, handleCabinFile, handleCabinFileDelete } from './cabinpay.js';
 import { handleShortLink, handleLinksApi } from './links.js';
 import { handleLounge, handleLoungeAdmin } from './lounge.js';
 import { ensureSchema, insertVisit } from './db.js';
@@ -132,6 +133,15 @@ export default {
       return handleBulkUpdateCabins(request, env);
     if (path === '/api/admin/cabins/rename-type' && request.method === 'POST')
       return handleRenameCabinType(request, env);
+    // Confirmation PDFs: read, apply, open, delete (src/cabinpay.js).
+    if (path === '/api/admin/cabins/confirmation/read' && request.method === 'POST')
+      return handleConfirmationRead(request, env);
+    if (path === '/api/admin/cabins/confirmation/apply' && request.method === 'POST')
+      return handleConfirmationApply(request, env, url);
+    if (path === '/api/admin/cabins/file' && request.method === 'GET')
+      return handleCabinFile(request, env, url);
+    if (path === '/api/admin/cabins/file/delete' && request.method === 'POST')
+      return handleCabinFileDelete(request, env);
     // Drip campaign: public unsubscribe + admin preview/test/run/start-stop.
     if (path === '/unsubscribe') return handleUnsubscribe(request, env, url);
     if (path === '/api/admin/leads/drip' || path.startsWith('/api/admin/drip/'))
