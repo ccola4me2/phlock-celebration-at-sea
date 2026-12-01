@@ -718,7 +718,7 @@ function bottleBanner(d, pass) {
     sub = `Congratulations! Thank you to everyone who found the bottle. <a href="${link}">Read about it</a>`;
   } else if (d.entered) {
     head = "You found the bottle. You're in the drawing!";
-    sub = `One winner is picked at random at 8:00 PM Eastern tonight and announced right here. <a href="${link}">Details</a>`;
+    sub = `One winner is picked at random at 7:30 PM Eastern tonight and announced right here. <a href="${link}">Details</a>`;
   } else {
     head = 'A message in a bottle is hiding in the Dive Bar today';
     sub = `Find it and tap it to enter the drawing for one free book. Hint: it likes the water. <a href="${link}">How it works</a>`;
@@ -729,7 +729,7 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 if(PREVIEW){show('Admin preview','Guests tap this to enter the drawing. You are previewing without a cabin, so nothing was saved.');return;}
 fetch('/drifters/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({post:POST,guests:1,note:'',s:PASS})})
 .then(function(r){return r.json().then(function(x){return {ok:r.ok,d:x};});})
-.then(function(x){if(x.ok){show('You found it!',"You're in the Giving Tuesday book drawing. One winner is picked at random tonight at 8:00 PM Eastern and announced right here on the Dive Bar. One entry per cabin.");}else if(x.d&&x.d.error==='closed'){show('Too late, matey','The drawing has already been done. Check the Dive Bar for the winner.');}else{show('Hmm, that did not work','Please try again in a moment.');}})
+.then(function(x){if(x.ok){show('You found it!',"You're in the Giving Tuesday book drawing. One winner is picked at random tonight at 7:30 PM Eastern and announced right here on the Dive Bar. One entry per cabin.");}else if(x.d&&x.d.error==='closed'){show('Too late, matey','The drawing has already been done. Check the Dive Bar for the winner.');}else{show('Hmm, that did not work','Please try again in a moment.');}})
 .catch(function(){show('Hmm, that did not work','Please try again in a moment.');});});
 })();</script>`;
   return `<section style="padding:1.2rem 0 0;"><div class="container"><div class="lg-clue">${bottleSvg(46, 'c')}<div class="t"><span class="tag">${tag}</span><b>${head}</b><span>${sub}</span></div></div></div></section>${script}`;
