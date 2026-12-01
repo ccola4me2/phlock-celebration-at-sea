@@ -705,6 +705,20 @@ function bottleSvg(w, id) {
   return `<svg class="bottle" viewBox="0 0 90 150" width="${w}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A message in a bottle"><defs><linearGradient id="bg${id}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7fd6c2" stop-opacity=".95"/><stop offset=".5" stop-color="#b7efe2" stop-opacity=".75"/><stop offset="1" stop-color="#5fb8a6" stop-opacity=".95"/></linearGradient><linearGradient id="bp${id}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e9d9ae"/><stop offset=".5" stop-color="#fbf1d2"/><stop offset="1" stop-color="#e3cf9c"/></linearGradient></defs><g transform="rotate(-24 45 75)"><rect x="35" y="6" width="20" height="16" rx="3" fill="#b9854a"/><rect x="35" y="6" width="20" height="5" rx="2" fill="#d9a766"/><path d="M37 22 h16 v18 c0 8 20 12 20 36 v44 c0 10-8 16-18 16 h-20 c-10 0-18-6-18-16 v-44 c0-24 20-28 20-36z" fill="url(#bg${id})" stroke="#3f8f7f" stroke-width="2"/><rect x="34" y="62" width="22" height="70" rx="6" fill="url(#bp${id})" stroke="#b79a5b" stroke-width="1.2"/><path d="M34 72 h22 M34 82 h22 M34 92 h22" stroke="#c9a545" stroke-width="1" opacity=".55"/><rect x="33" y="94" width="24" height="5" fill="#a32b2b" opacity=".9"/><path d="M26 66 c-2 14-2 40 0 56" stroke="#fff" stroke-width="3.5" stroke-linecap="round" opacity=".6" fill="none"/></g><path d="M2 140 q11-8 22 0 t22 0 t22 0 t22 0" stroke="#6fd3e8" stroke-width="3" fill="none" stroke-linecap="round" opacity=".9"/></svg>`;
 }
 
+// The tap handler and pop-up for the bottle. Used on whatever page the bottle is hiding on.
+function bottleScript(d, pass) {
+  if (!d || d.draw || d.entered) return '';
+  return `<script>(function(){var PASS=${JSON.stringify(pass || '')},POST=${JSON.stringify(d.id)},PREVIEW=${d.preview ? 'true' : 'false'},BSVG=${JSON.stringify(bottleSvg(84, 'p')).replace(/</g, '\\u003c')};
+function show(h,t){var o=document.createElement('div');o.className='lg-bpop';o.innerHTML='<div class="m"><div class="i"></div><h2></h2><p></p><button class="btn btn-gold" type="button">Back to the Dive Bar</button></div>';o.querySelector('.i').innerHTML=BSVG;o.querySelector('h2').textContent=h;o.querySelector('p').textContent=t;o.querySelector('button').onclick=function(){o.remove();if(h==='You found it!')location.reload();};o.onclick=function(e){if(e.target===o)o.querySelector('button').click();};document.body.appendChild(o);}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.lg-bottle');if(!b)return;e.preventDefault();
+if(PREVIEW){show('Admin preview','Guests tap this to enter the drawing. You are previewing without a cabin, so nothing was saved.');return;}
+fetch('/drifters/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({post:POST,guests:1,note:'',s:PASS})})
+.then(function(r){return r.json().then(function(x){return {ok:r.ok,d:x};});})
+.then(function(x){if(x.ok){show('You found it!',"You're in the Giving Tuesday book drawing. One winner is picked at random tonight at 7:30 PM Eastern and announced right here on the Dive Bar. One entry per cabin.");}else if(x.d&&x.d.error==='closed'){show('Too late, matey','The drawing has already been done. Check the Dive Bar for the winner.');}else{show('Hmm, that did not work','Please try again in a moment.');}})
+.catch(function(){show('Hmm, that did not work','Please try again in a moment.');});});
+})();</script>`;
+}
+
 // The card at the top of the Dive Bar home page: the clue, the "you're in" note, or the winner once drawn.
 function bottleBanner(d, pass) {
   if (!d) return '';
@@ -721,17 +735,9 @@ function bottleBanner(d, pass) {
     sub = `One winner is picked at random at 7:30 PM Eastern tonight and announced right here. <a href="${link}">Details</a>`;
   } else {
     head = 'A message in a bottle is hiding in the Dive Bar today';
-    sub = `Find it and tap it to enter the drawing for one free book. Hint: it likes the water. <a href="${link}">How it works</a>`;
+    sub = `Find it and tap it to enter the drawing for one free book. Hint: it is not on this page, and it likes the water. <a href="${link}">How it works</a>`;
   }
-  const script = d.draw || d.entered ? '' : `<script>(function(){var PASS=${JSON.stringify(pass || '')},POST=${JSON.stringify(d.id)},PREVIEW=${d.preview ? 'true' : 'false'},BSVG=${JSON.stringify(bottleSvg(84, 'p')).replace(/</g, '\\u003c')};
-function show(h,t){var o=document.createElement('div');o.className='lg-bpop';o.innerHTML='<div class="m"><div class="i"></div><h2></h2><p></p><button class="btn btn-gold" type="button">Back to the Dive Bar</button></div>';o.querySelector('.i').innerHTML=BSVG;o.querySelector('h2').textContent=h;o.querySelector('p').textContent=t;o.querySelector('button').onclick=function(){o.remove();if(h==='You found it!')location.reload();};o.onclick=function(e){if(e.target===o)o.querySelector('button').click();};document.body.appendChild(o);}
-document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.lg-bottle');if(!b)return;e.preventDefault();
-if(PREVIEW){show('Admin preview','Guests tap this to enter the drawing. You are previewing without a cabin, so nothing was saved.');return;}
-fetch('/drifters/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({post:POST,guests:1,note:'',s:PASS})})
-.then(function(r){return r.json().then(function(x){return {ok:r.ok,d:x};});})
-.then(function(x){if(x.ok){show('You found it!',"You're in the Giving Tuesday book drawing. One winner is picked at random tonight at 7:30 PM Eastern and announced right here on the Dive Bar. One entry per cabin.");}else if(x.d&&x.d.error==='closed'){show('Too late, matey','The drawing has already been done. Check the Dive Bar for the winner.');}else{show('Hmm, that did not work','Please try again in a moment.');}})
-.catch(function(){show('Hmm, that did not work','Please try again in a moment.');});});
-})();</script>`;
+  const script = bottleScript(d, pass);
   return `<section style="padding:1.2rem 0 0;"><div class="container"><div class="lg-clue">${bottleSvg(46, 'c')}<div class="t"><span class="tag">${tag}</span><b>${head}</b><span>${sub}</span></div></div></div></section>${script}`;
 }
 
@@ -755,7 +761,7 @@ function drawingBlock(post, e, pass) {
     ? `<p class="cab">The drawing is closed.${su ? ' You were in it. Thank you for playing!' : ''}</p>`
     : su
       ? '<div class="in">&#127881; You found the bottle. You\'re in the drawing! Good luck.</div>'
-      : `<p class="cab">There is no button for this one. A message in a bottle is hiding somewhere on the Dive Bar today. Find it, tap it, and your cabin is entered. Hint: it likes the water.</p><p><a class="btn btn-gold" href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">Go hunting</a></p>`;
+      : `<p class="cab">There is no button for this one. A message in a bottle is hiding on one of the pages inside the Dive Bar, not on the front page. Find it, tap it, and your cabin is entered. Hint: it likes the water.</p><p><a class="btn btn-gold" href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">Go hunting</a></p>`;
   return `<section id="signup" class="card lg-signup"><span class="tag">Prize drawing</span><h2>Find the bottle to enter</h2>${win}${body}</section>`;
 }
 
@@ -811,7 +817,8 @@ function postPage(who, post, pass, extra) {
   ${post.image_url ? `<img class="hero-pic${post.signup_label ? ' poster' : ''}" src="${esc(post.image_url)}" alt="${esc(post.image_alt || '')}">` : ''}
   <div class="body">${richText(post.body) || '<p class="lg-empty">This post has no text yet.</p>'}</div>
   ${signupBlock(post, extra, pass)}
-</div></section>` + foot(who, pass);
+  ${bottleSlot(extra && extra.bottle, 0)}
+</div></section>${bottleScript(extra && extra.bottle, pass)}` + foot(who, pass);
 }
 
 // ---- public handler ----
@@ -1056,6 +1063,19 @@ export async function handleLounge(request, env, url) {
       const totals = who.admin && !cabin ? (await signupTotals(env.DB))[post.id] : null;
       extra = { admin: !!who.admin, cabin, totals, signup: cabin ? await getSignup(env.DB, post.id, cabin.id) : null, draw: post.signup_mode === 'drawing' ? await getDraw(env.DB, post.id) : null };
     }
+    // While a prize drawing is open, its bottle hides at the bottom of one ordinary post, not on the front page.
+    try {
+      const allPosts = await listLounge(env.DB, 'posts');
+      const dp = allPosts.find((p) => p.published && p.signup_mode === 'drawing');
+      if (dp && dp.id !== post.id && (who.cabin_id || who.admin)) {
+        const target = settings.draw_bottle_post || (allPosts.find((p) => p.published && p.signup_mode !== 'drawing') || {}).id;
+        if (target === post.id && !(await getDraw(env.DB, dp.id))) {
+          const bc = who.cabin_id ? await getCabin(env.DB, who.cabin_id) : null;
+          const bottle = { id: dp.id, entered: !!(bc && (await getSignup(env.DB, dp.id, bc.id))), draw: null, spot: 0, preview: !bc };
+          extra = Object.assign({}, extra || {}, { bottle });
+        }
+      }
+    } catch { /* the post still shows without the bottle */ }
     return html(postPage(who.name, post, pass, extra));
   }
 
@@ -1096,7 +1116,7 @@ export async function handleLounge(request, env, url) {
   try {
     const dp = posts.find((p) => p.published && p.signup_mode === 'drawing');
     if (dp && (cabin || who.admin)) {
-      drawing = { id: dp.id, title: dp.title, entered: !!(cabin && signed[dp.id]), draw: await getDraw(env.DB, dp.id), spot: Math.floor(Math.random() * 3), preview: !cabin };
+      drawing = { id: dp.id, title: dp.title, entered: !!(cabin && signed[dp.id]), draw: await getDraw(env.DB, dp.id), spot: -1, preview: !cabin };
     }
   } catch { /* the page still renders without the bottle */ }
   const extra = { cabin, subs, admin: !!who.admin, sub: clip(url.searchParams.get('sub'), 8), refLink, board, crew, signed, drawing };
