@@ -50,13 +50,17 @@ import {
   cabinSignups,
   getDraw,
   insertDraw,
+  listShopItems,
+  listShopOrders,
 } from './db.js';
 import { christenPirate, previewPirate } from './pirates.js';
+import { shopCheckout, shopReserve, shopCancel, shopMode, parseShipping, optionList } from './shop.js';
+import { money, stripeMode } from './stripe.js';
 import { json, parseCookies, randomToken, sha256Hex, testAddress } from './util.js';
 
 const SITE = 'https://parrotheadscruise.com';
 // A sign-in can send the guest back to the one post they came for (a shared sign-up link).
-const POST_PATH = /^\/drifters\/post\/[A-Za-z0-9-]{1,60}$/;
+const POST_PATH = /^\/drifters\/(post\/[A-Za-z0-9-]{1,60}|shop)$/;
 const COOKIE = 'phc_drifter';
 const SESSION_DAYS = 90;
 // A second, short-lived pass rides on the link after sign-in, for browsers that drop the cookie.
@@ -193,6 +197,52 @@ const CSS = `
   .lg-signup .btn-cancel { background:none; border:none; color:#8a3b2b; text-decoration:underline; cursor:pointer; font:inherit; padding:.4rem; }
   .lg-signup .in { background:#e9f6ec; border:1px solid #a9d6b5; color:#1d5d33; border-radius:8px; padding:.7rem .9rem; margin:0 0 .8rem; font-weight:600; }
   .lg-signup .msg { margin-top:.7rem; font-size:.92rem; } .lg-signup .msg.err { color:#a02a1c; }
+  .lg-give { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; background:#fff; border-left:5px solid var(--gold); border-radius:12px; box-shadow:var(--shadow-md); padding:1rem 1.3rem; }
+  .lg-give p { margin:0; color:var(--ink); font-weight:600; }
+  .lg-give p small { display:block; font-weight:400; color:var(--ink-soft); }
+  .shop-hero { text-align:center; margin:0 0 1.6rem; }
+  .shop-hero .eyebrow { display:block; font-size:.78rem; letter-spacing:.14em; text-transform:uppercase; color:#8a6d1f; font-weight:700; }
+  .shop-hero h1 { margin:.3rem 0 .5rem; }
+  .shop-hero p { color:var(--ink-soft); max-width:620px; margin:.3rem auto; }
+  .shop-raised { display:inline-block; margin-top:.8rem; background:#fbf6e6; border:1px solid #e0cf99; border-radius:999px; padding:.45rem 1.1rem; font-weight:700; color:var(--navy-900); }
+  .shop-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1.2rem; }
+  .shop-card { background:#fff; border-radius:14px; box-shadow:var(--shadow-md); overflow:hidden; display:flex; flex-direction:column; }
+  .shop-card .ph { background:#f1ece0; height:240px; display:flex; align-items:center; justify-content:center; color:#8a6d1f; font-weight:700; letter-spacing:.08em; text-transform:uppercase; font-size:.8rem; }
+  .shop-card .ph img { max-height:220px; max-width:90%; object-fit:contain; border-radius:8px; }
+  .shop-card .b { padding:1.1rem 1.2rem 1.2rem; display:flex; flex-direction:column; gap:.35rem; flex:1; }
+  .shop-card h3 { margin:0; font-size:1.1rem; }
+  .shop-card .pr { font-weight:800; color:#1a3d6d; font-size:1.1rem; }
+  .shop-card .by { font-size:.85rem; color:var(--ink-soft); font-style:italic; }
+  .shop-card .give { font-size:.85rem; color:#1d5d33; background:#e9f6ec; border-radius:6px; padding:.3rem .55rem; align-self:flex-start; font-weight:600; }
+  .shop-card .bl { font-size:.88rem; color:var(--ink-soft); }
+  .shop-card .sizes { margin-top:auto; padding-top:.7rem; border-top:1px solid #eee; }
+  .shop-card .sizes-h { display:block; font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; color:#8a6d1f; font-weight:700; margin-bottom:.5rem; }
+  .shop-card .sizes-g { display:grid; grid-template-columns:repeat(2,1fr); gap:.4rem .8rem; }
+  .shop-card .sizes-cols { display:grid; gap:.2rem 1.1rem; }
+  .shop-card .sizes-sub { display:block; font-weight:700; font-size:.85rem; color:#1a3d6d; margin:0 0 .3rem; }
+  .shop-card .sz { display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.85rem; font-weight:600; margin:0; }
+  .shop-card .sz select { width:56px; padding:.3rem; }
+  .shop-card .qtyrow { display:flex; align-items:center; justify-content:space-between; margin-top:auto; padding-top:.7rem; border-top:1px solid #eee; }
+  .shop-card .qtyrow label { font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; color:#8a6d1f; font-weight:700; }
+  .shop-card select { width:72px; padding:.5rem; text-align:center; border:1px solid #cdbf93; border-radius:8px; font:inherit; background:#fff; }
+  .shop-cart { margin:1.6rem 0 0; background:#fff; border-left:5px solid var(--gold); border-radius:12px; box-shadow:var(--shadow-md); padding:1.2rem 1.4rem; }
+  .shop-cart h2 { margin:0 0 .4rem; font-size:1.2rem; }
+  .shop-cart .line { display:flex; justify-content:space-between; gap:1rem; padding:.35rem 0; border-top:1px solid #eee; font-size:.95rem; }
+  .shop-cart .tot { font-weight:800; font-size:1.05rem; }
+  .shop-cart .how { display:grid; gap:.5rem; margin:.9rem 0; }
+  .shop-cart .how label { display:flex; gap:.6rem; align-items:flex-start; border:1px solid #cdbf93; border-radius:10px; padding:.6rem .8rem; font-weight:600; font-size:.92rem; cursor:pointer; margin:0; }
+  .shop-cart .how label.sel { background:#fffbea; border-color:var(--gold); }
+  .shop-cart .how label.off { opacity:.55; cursor:not-allowed; }
+  .shop-cart .how small { display:block; font-weight:400; color:var(--ink-soft); }
+  .shop-cart #addr input { box-sizing:border-box; width:100%; padding:.6rem .7rem; font:inherit; border:1px solid #cdbf93; border-radius:8px; background:#fff; }
+  .shop-cart textarea { width:100%; box-sizing:border-box; padding:.7rem .8rem; font:inherit; border:1px solid #cdbf93; border-radius:8px; background:#fff; }
+  .shop-note { font-size:.82rem; color:var(--ink-soft); margin:.6rem 0 0; }
+  .shop-flash { border-radius:10px; padding:.8rem 1rem; margin:0 0 1.2rem; font-weight:600; }
+  .shop-flash.ok { background:#e9f6ec; border:1px solid #a9d6b5; color:#1d5d33; }
+  .shop-flash.info { background:#fffbea; border:1px solid #e0cf99; color:#6b5412; }
+  .shop-orders { margin:1.6rem 0 0; }
+  .shop-orders .o { background:#fff; border-radius:10px; box-shadow:var(--shadow-md); padding:.9rem 1.1rem; margin:0 0 .7rem; font-size:.92rem; }
+  .shop-orders .o b { color:var(--navy-900); }
   .lg-clue { display:flex; align-items:center; gap:1.1rem; background:#fff; border-left:5px solid var(--gold); border-radius:12px; box-shadow:var(--shadow-md); padding:1rem 1.3rem; }
   .lg-clue .t { flex:1; min-width:0; }
   .lg-clue b { display:block; color:var(--navy-900); font-size:1.05rem; }
@@ -582,6 +632,7 @@ function loungePage(who, settings, posts, events, dates, links, pass, extra) {
   </div>
   ${pinned}
 </div></section>
+${settings.shop_open === '1' ? `<section style="padding-bottom:0;"><div class="container"><div class="lg-give"><p>The Drifters Shop<small>Pre-order Drifters and Cruising for Change shirts, koozies and keycard holders${settings.shop_orderby ? ' by ' + esc(settings.shop_orderby) : ''}. Pick up on the ship.</small></p><span><a class="btn btn-gold" href="/drifters/shop${pass ? '?s=' + encodeURIComponent(pass) : ''}">Open the shop</a></span></div></div></section>` : ''}
 ${linkNote}
 ${bottleBanner(extra && extra.drawing, pass)}
 ${youSection}
@@ -921,6 +972,33 @@ export async function handleLounge(request, env, url) {
 
   // Event sign-up: the signed-in cabin says how many are coming (0 cancels). One row per cabin and
   // post, tied to the reservation. Admins previewing have no cabin and cannot sign anyone up.
+  // The shop: a signed-in cabin sends what it wants; prices and shipping are worked out on the server.
+  if (path === '/drifters/shop/checkout' && method === 'POST') {
+    let body = {};
+    try { body = await request.json(); } catch { return json({ error: 'bad_request' }, 400); }
+    const passed = clip(body.s, 80) || clip(url.searchParams.get('s'), 80);
+    const who = await viewer(request, env, new URL(`/drifters?s=${encodeURIComponent(passed)}`, SITE));
+    if (!who || !who.cabin_id) return json({ error: 'unauthorized' }, 401);
+    const cabin = await getCabin(env.DB, who.cabin_id);
+    if (!cabin) return json({ error: 'unauthorized' }, 401);
+    const mode = shopMode(await getLoungeSettings(env.DB));
+    const r = mode === 'preorder' ? await shopReserve(env, cabin, body) : await shopCheckout(env, cabin, body, who.via === 'link' ? passed : '');
+    return json(r.body, r.status);
+  }
+
+  // A guest cancels their own pre-order (until it has been handed over).
+  if (path === '/drifters/shop/cancel' && method === 'POST') {
+    let body = {};
+    try { body = await request.json(); } catch { return json({ error: 'bad_request' }, 400); }
+    const passed = clip(body.s, 80) || clip(url.searchParams.get('s'), 80);
+    const who = await viewer(request, env, new URL(`/drifters?s=${encodeURIComponent(passed)}`, SITE));
+    if (!who || !who.cabin_id) return json({ error: 'unauthorized' }, 401);
+    const cabin = await getCabin(env.DB, who.cabin_id);
+    if (!cabin) return json({ error: 'unauthorized' }, 401);
+    const r = await shopCancel(env, cabin, body.id);
+    return json(r.body, r.status);
+  }
+
   if (path === '/drifters/signup' && method === 'POST') {
     let body = {};
     try { body = await request.json(); } catch { return json({ error: 'bad_request' }, 400); }
@@ -1042,9 +1120,31 @@ export async function handleLounge(request, env, url) {
   const settings = await getLoungeSettings(env.DB);
   const closed = settings.enabled === '0' && !(who && who.admin);
   // Cookie worked: keep the pass out of the address bar and history.
-  if (who && who.via !== 'link' && url.searchParams.has('s')) return redirect(path);
+  if (who && who.via !== 'link' && url.searchParams.has('s')) {
+    const rest = new URLSearchParams(url.searchParams);
+    rest.delete('s');
+    return redirect(path + (rest.toString() ? '?' + rest.toString() : ''));
+  }
   const pass = who && who.via === 'link' ? who.token : '';
   const sfx = pass ? `?s=${encodeURIComponent(pass)}` : '';
+
+  if (path === '/drifters/shop') {
+    if (!who || closed) {
+      if (closed) return redirect('/drifters');
+      const inApp = /FBAN|FBAV|FB_IAB|Instagram|Messenger/i.test(request.headers.get('User-Agent') || '');
+      const err = url.searchParams.get('welcome') === '1' ? 'cookies' : url.searchParams.get('err') || '';
+      return html(gatePage(err, false, inApp, path));
+    }
+    const cabin = who.cabin_id ? await getCabin(env.DB, who.cabin_id) : null;
+    const [items, allPaid, mine] = await Promise.all([
+      listShopItems(env.DB, true),
+      listShopOrders(env.DB, { paidOnly: true }),
+      cabin ? listShopOrders(env.DB, { cabinId: cabin.id, active: true }) : [],
+    ]);
+    const committed = allPaid.filter((o) => o.mode === 'live').reduce((n, o) => n + (o.charity_cents || 0), 0);
+    const flash = url.searchParams.get('paid') === '1' ? 'paid' : url.searchParams.get('canceled') === '1' ? 'canceled' : url.searchParams.get('reserved') === '1' ? 'reserved' : '';
+    return html(shopPage(who.name, pass, { items, settings, cabin, orders: mine, committed, configured: !!env.STRIPE_SECRET_KEY, mode: env.STRIPE_SECRET_KEY ? stripeMode(env) : '', flash, admin: !!who.admin, pre: shopMode(settings) === 'preorder' }));
+  }
 
   const postMatch = /^\/drifters\/post\/([A-Za-z0-9-]{1,60})$/.exec(path);
   if (postMatch) {
@@ -1121,6 +1221,144 @@ export async function handleLounge(request, env, url) {
   } catch { /* the page still renders without the bottle */ }
   const extra = { cabin, subs, admin: !!who.admin, sub: clip(url.searchParams.get('sub'), 8), refLink, board, crew, signed, drawing };
   return html(loungePage(who.name, settings, posts.filter((p) => p.published || who.admin), events, dates, links, pass, extra));
+}
+
+// ---- the Drifters Shop ----
+// An item with choices as a grid of quantity boxes. "Men's S" and "Women's S" style choices are laid out as two columns
+// (Men's, Women's) with short labels; anything else is one plain grid.
+function sizeGrid(it) {
+  const opts = optionList(it.options);
+  const sel = (o, i, label) => `<label class="sz" for="q-${esc(it.id)}-${i}"><span>${esc(label)}</span><select class="sq" id="q-${esc(it.id)}-${i}" data-key="${esc(it.id)}|${esc(o)}" data-n="${esc(it.name)} (${esc(o)})" data-p="${it.price_cents}">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}">${n}</option>`).join('')}</select></label>`;
+  const groups = [];
+  opts.forEach((o, i) => {
+    const sp = o.indexOf(' ');
+    const g = sp > 0 ? o.slice(0, sp) : '';
+    let grp = groups.find((x) => x.g === g);
+    if (!grp) { grp = { g, rows: [] }; groups.push(grp); }
+    grp.rows.push({ o, i, label: g && sp > 0 ? o.slice(sp + 1) : o });
+  });
+  const two = groups.length >= 2 && groups.length <= 3 && groups.every((x) => x.g);
+  const body = two
+    ? `<div class="sizes-cols" style="grid-template-columns:repeat(${groups.length},1fr)">${groups.map((x) => `<div><span class="sizes-sub">${esc(x.g)}</span>${x.rows.map((r) => sel(r.o, r.i, r.label)).join('')}</div>`).join('')}</div>`
+    : `<div class="sizes-g">${opts.map((o, i) => sel(o, i, o)).join('')}</div>`;
+  return `<div class="sizes"><span class="sizes-h">How many of each size?</span>${body}</div>`;
+}
+
+function shopPage(whoName, pass, c) {
+  const open = c.settings.shop_open === '1';
+  const tiers = parseShipping(c.settings.shop_shipping);
+  const pre = !!c.pre;
+  const live = !!c.cabin && open && (pre || c.configured);
+  const payNote = String(c.settings.shop_paynote || '').trim() || 'We will email you how to pay before the cruise.';
+  const intro = `<div class="shop-hero"><span class="eyebrow">Drifters Dive Bar</span><h1>The Drifters Shop</h1>
+    <p>Handmade by Drifters, so you know these did not come from a big company. A portion of every item goes to Cruising for Change.</p>
+    ${pre ? '<p><b>Prices are for pick up on the ship at cruise registration.</b> If you would like it shipped, shipping and handling is added.</p>' : ''}
+    ${!pre && c.committed > 0 ? `<span class="shop-raised">${esc(money(c.committed))} committed to Cruising for Change so far</span>` : ''}</div>`;
+  if (!open && !c.admin) {
+    return head('Drifters Shop') + `<section><div class="container lg-article">${intro}<div class="shop-flash info" style="text-align:center;">The shop opens soon. We will let you know on the Dive Bar when it does.</div><p style="text-align:center;"><a href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">&larr; Back to the Dive Bar</a></p></div></section>` + foot(whoName, pass);
+  }
+  const flash =
+    c.flash === 'reserved' ? '<div class="shop-flash ok">Thank you! Your pre-order is reserved. We emailed you a confirmation. Nothing has been charged.</div>'
+    : c.flash === 'paid' ? '<div class="shop-flash ok">Thank you! Your order is in. We emailed you a confirmation, and Stripe sends a receipt.</div>'
+    : c.flash === 'canceled' ? '<div class="shop-flash info">No problem, nothing was charged. Your picks are not saved, so choose again whenever you like.</div>'
+    : '';
+  const notes = [
+    !open ? '<div class="shop-flash info">Admin preview: the shop is closed to guests. Open it in Admin &gt; Shop.</div>' : '',
+    c.admin && !c.cabin ? `<div class="shop-flash info">Admin preview: guests see quantity boxes here and can ${pre ? 'reserve' : 'pay'}.</div>` : '',
+    open && !pre && !c.configured ? '<div class="shop-flash info">Ordering online opens soon. You can look around in the meantime.</div>' : '',
+    open && pre && c.cabin ? `<div class="shop-flash info">Pre-orders are open. Reserve what you want now. Nothing is charged today. ${esc(payNote)}</div>` : '',
+    !pre && c.configured && c.mode === 'test' ? '<div class="shop-flash info">Test mode: no real money moves. Use card 4242 4242 4242 4242 with any future date and any 3 digit code.</div>' : '',
+  ].join('');
+  const cards = c.items.length
+    ? c.items.map((it) => `<div class="shop-card"><div class="ph">${it.image_url ? `<img src="${esc(it.image_url)}" alt="${esc(it.name)}" loading="lazy">` : 'Photo coming'}</div><div class="b">
+      <h3>${esc(it.name)}</h3><span class="pr">${esc(money(it.price_cents))}</span>
+      ${it.maker ? `<span class="by">Handmade by ${esc(it.maker)}</span>` : ''}
+      ${!pre && it.charity_cents > 0 ? `<span class="give">${esc(money(it.charity_cents))} goes to Cruising for Change</span>` : ''}
+      ${it.blurb ? `<span class="bl">${esc(it.blurb)}</span>` : ''}
+      ${live ? (optionList(it.options).length
+        ? sizeGrid(it)
+        : `<div class="qtyrow"><label for="q-${esc(it.id)}">Qty</label><select class="sq" id="q-${esc(it.id)}" data-key="${esc(it.id)}" data-n="${esc(it.name)}" data-p="${it.price_cents}">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}">${n}</option>`).join('')}</select></div>`) : ''}
+    </div></div>`).join('')
+    : '<p style="text-align:center;grid-column:1/-1;">Items are on the way. Check back soon.</p>';
+  const shipOk = tiers.length > 0;
+  const cart = live ? `<div class="shop-cart" id="cart">
+    <h2>Your order</h2>
+    <div id="cartLines"><p class="shop-note" style="margin:0;">Pick a quantity above to start your order.</p></div>
+    <div class="how">
+      <label id="lbPickup" class="sel"><input type="radio" name="dlv" value="pickup" checked> <span>Pick up on the ship at registration<small>${pre ? 'The listed price. Nothing extra.' : 'We hand it to you when you check in. Nothing to pay for delivery.'}</small></span></label>
+      ${pre
+        ? `<label id="lbShip"><input type="radio" name="dlv" value="ship"> <span>Ship it to me<small>Shipping and handling is extra. ${shipOk ? 'It is priced by how many items you order.' : 'We will email you the cost before you pay.'} You enter your address below.</small></span></label>`
+        : `<label id="lbShip"${shipOk ? '' : ' class="off"'}><input type="radio" name="dlv" value="ship"${shipOk ? '' : ' disabled'}> <span>Ship it to me<small id="shipSmall">${shipOk ? 'For gifts or if you will not be at registration. You enter your address on the payment page.' : 'Shipping is not set up yet. Ask Lori if you need it shipped.'}</small></span></label>`}
+    </div>
+    ${pre ? `<div id="addr" hidden style="margin:.2rem 0 .8rem;"><div style="font-weight:600;font-size:.9rem;margin-bottom:.4rem;">Where should we ship it? (United States)</div>
+      <div style="display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
+        <input id="aName" autocomplete="name" maxlength="80" placeholder="Name" style="grid-column:1/-1;">
+        <input id="aLine1" autocomplete="address-line1" maxlength="100" placeholder="Street address" style="grid-column:1/-1;">
+        <input id="aLine2" autocomplete="address-line2" maxlength="100" placeholder="Apartment, suite (optional)" style="grid-column:1/-1;">
+        <input id="aCity" autocomplete="address-level2" maxlength="60" placeholder="City">
+        <input id="aState" autocomplete="address-level1" maxlength="30" placeholder="State">
+        <input id="aZip" autocomplete="postal-code" maxlength="12" placeholder="ZIP code">
+      </div></div>` : ''}
+    <label for="cartNote" style="display:block;font-weight:600;font-size:.9rem;margin:.6rem 0 .3rem;">Anything we should know? (optional)</label>
+    <textarea id="cartNote" rows="2" maxlength="300" placeholder="Names, questions"></textarea>
+    <div class="row" style="display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;margin-top:1rem;"><button class="btn btn-gold" id="payBtn" type="button" disabled>${pre ? 'Reserve my order' : 'Pay with card'}</button></div>
+    <div class="msg" id="cartMsg" role="status" hidden style="margin-top:.7rem;font-size:.92rem;color:#a02a1c;"></div>
+    <p class="shop-note">${pre ? 'Nothing is charged today. ' + esc(payNote) + ' You can cancel a reservation here any time before you pick it up.' : 'You pay on a secure page run by Stripe. We never see your card number.'}${c.settings.shop_orderby ? ' Handmade items take time, so please order by ' + esc(c.settings.shop_orderby) + '.' : ''}</p>
+  </div>` : '';
+  const orders = c.orders.length
+    ? `<div class="shop-orders"><h2 style="font-size:1.2rem;">Your orders</h2>${c.orders.map((o) => {
+        let lines = [];
+        try { lines = JSON.parse(o.items || '[]'); } catch { lines = []; }
+        const status = o.status === 'reserved' ? (o.handed_out_at ? 'Handed to you' : 'Reserved, nothing charged yet. ' + (o.delivery === 'ship' ? 'We will ship it to you. Shipping and handling is ' + (o.shipping_cents ? 'included in the total shown.' : 'added to this total, and we will email you the cost.') : 'Pick it up on the ship at registration.') + ' ' + esc(payNote)) : o.delivery === 'ship' ? (o.shipped_at ? 'Shipped' + (o.tracking ? '. Tracking: ' + esc(o.tracking) : '') : 'We are getting it ready to ship') : (o.handed_out_at ? 'Handed to you' : 'Waiting for you on the ship at registration');
+        return `<div class="o"><b>${esc(new Date(o.paid_at || o.created_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }))}</b> &middot; ${esc(money(o.paid_cents != null ? o.paid_cents : o.total_cents))}<br>${lines.map((l) => `${l.qty} x ${esc(l.name)}`).join(', ')}<br><span style="color:var(--ink-soft);">${status}</span>${o.status === 'reserved' && !o.handed_out_at ? `<br><button class="btn btn-outline-navy" type="button" data-cancel="${esc(o.id)}" style="margin-top:.5rem;padding:.35rem .9rem;font-size:.85rem;">Cancel this reservation</button>` : ''}</div>`;
+      }).join('')}</div>`
+    : '';
+  const script = live ? `<script>(function(){
+var PRE=${pre ? 'true' : 'false'},ITEMS=${JSON.stringify(c.items.map((i) => ({ id: i.id, name: i.name, p: i.price_cents }))).replace(/</g, '\\u003c')},TIERS=${JSON.stringify(tiers)},PASS=${JSON.stringify(pass || '')};
+var $=function(i){return document.getElementById(i);},busy=false;
+function money(c){c=Math.round(c);var s=String(Math.floor(Math.abs(c)/100)),o='';while(s.length>3){o=','+s.slice(-3)+o;s=s.slice(0,-3);}return '$'+s+o+'.'+('0'+Math.abs(c)%100).slice(-2);}
+function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
+function dlv(){return document.querySelector('input[name=dlv]:checked').value;}
+function shipFor(n){for(var i=0;i<TIERS.length;i++){if(n<=TIERS[i].upto)return TIERS[i].cents;}return null;}
+function state(){var q={},n=0,cents=0,lines=[];document.querySelectorAll('.sq').forEach(function(el){var v=parseInt(el.value,10)||0,p=parseInt(el.getAttribute('data-p'),10)||0;if(v>0){q[el.getAttribute('data-key')]=v;n+=v;cents+=v*p;lines.push({n:el.getAttribute('data-n'),v:v,c:v*p});}});return {q:q,n:n,cents:cents,lines:lines};}
+function render(){var s=state(),d=dlv(),ship=d==='ship'?shipFor(s.n):0;
+document.querySelectorAll('.how label').forEach(function(l){var r=l.querySelector('input');l.classList.toggle('sel',r.checked);});
+var h='';
+if(!s.n){h='<p class="shop-note" style="margin:0;">Pick a quantity above to start your order.</p>';}
+else{s.lines.forEach(function(l){h+='<div class="line"><span>'+l.v+' x '+esc(l.n)+'</span><span>'+money(l.c)+'</span></div>';});
+if(d==='ship'){h+='<div class="line"><span>Shipping and handling</span><span>'+(ship===null?(PRE?'to be confirmed':'ask Lori'):money(ship))+'</span></div>';}
+h+='<div class="line tot"><span>Total</span><span>'+(ship===null?(PRE?money(s.cents)+' plus shipping':'-'):money(s.cents+ship))+'</span></div>';}
+if(PRE&&$('addr'))$('addr').hidden=d!=='ship';
+$('cartLines').innerHTML=h;
+var m=$('cartMsg');
+if(!PRE&&d==='ship'&&s.n&&ship===null){m.textContent='That is more items than our shipping prices cover. Please ask Lori for a shipping quote, or choose pick up.';m.hidden=false;}else{m.hidden=true;}
+$('payBtn').textContent=PRE?(s.n?'Reserve my order ('+money(s.cents+(ship||0))+(d==='ship'&&ship===null?' plus shipping':'')+')':'Reserve my order'):(s.n&&ship!==null?'Pay '+money(s.cents+(ship||0))+' with card':'Pay with card');
+$('payBtn').disabled=busy||!s.n||(!PRE&&ship===null);}
+document.querySelectorAll('.sq,input[name=dlv]').forEach(function(e){e.addEventListener('change',render);});
+$('payBtn').onclick=function(){if(busy)return;var s=state();if(!s.n)return;
+var body={items:s.q,delivery:dlv(),note:$('cartNote').value,s:PASS};
+if(PRE&&body.delivery==='ship'){var a={name:$('aName').value.trim(),line1:$('aLine1').value.trim(),line2:$('aLine2').value.trim(),city:$('aCity').value.trim(),state:$('aState').value.trim(),postal_code:$('aZip').value.trim()};
+if(!a.name||!a.line1||!a.city||!a.state||!a.postal_code){var mm=$('cartMsg');mm.textContent='Please fill in the shipping address, or choose pick up.';mm.hidden=false;return;}body.address=a;}
+busy=true;render();
+fetch('/drifters/shop/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+.then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d};});})
+.then(function(x){if(x.ok&&x.d.reserved){window.location.href='/drifters/shop?reserved=1'+(PASS?'&s='+encodeURIComponent(PASS):'');return;}if(x.ok&&x.d.url){window.location.href=x.d.url;return;}var e=x.d&&x.d.error,m=$('cartMsg');
+m.textContent=PRE&&e&&e!=='closed'&&e!=='bad_qty'&&e!=='empty'?'Sorry, we could not save your reservation. Please try again, or text Lori, Dawn or Brent.':e==='no_shipping'?'That is more items than our shipping prices cover. Please choose pick up or ask Lori.':e==='closed'?'The shop is closed right now.':e==='not_configured'?'Ordering online opens soon.':'Sorry, we could not start your order. Please try again, or text Lori, Dawn or Brent.';m.hidden=false;busy=false;render();})
+.catch(function(){var m=$('cartMsg');m.textContent='Sorry, we could not reach the payment page. Please try again.';m.hidden=false;busy=false;render();});};
+render();
+})();</script>` : '';
+  const cancelScript = c.orders.some((o) => o.status === 'reserved' && !o.handed_out_at) ? `<script>(function(){var PASS=${JSON.stringify(pass || '')};
+document.querySelectorAll('[data-cancel]').forEach(function(b){b.onclick=function(){if(!confirm('Cancel this reservation?'))return;b.disabled=true;
+fetch('/drifters/shop/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:b.getAttribute('data-cancel'),s:PASS})})
+.then(function(r){if(r.ok){window.location.reload();}else{b.disabled=false;alert('Sorry, that could not be canceled. Please text Lori, Dawn or Brent.');}})
+.catch(function(){b.disabled=false;alert('Sorry, that could not be canceled. Please try again.');});};});
+})();</script>` : '';
+  return head('Drifters Shop') + `<section><div class="container lg-article" style="max-width:980px;">
+  <p><a href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">&larr; Back to the Dive Bar</a></p>
+  ${intro}${flash}${notes}
+  <div class="shop-grid">${cards}</div>
+  ${cart}${orders}
+</div></section>` + script + cancelScript + foot(whoName, pass);
 }
 
 // ---- emailing a post to subscribers (Resend, batches of 100) ----

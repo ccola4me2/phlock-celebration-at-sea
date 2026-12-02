@@ -150,6 +150,61 @@ export async function ensureSchema(db) {
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_lounge_subs_cabin_email ON lounge_subscribers(cabin_id, email)`,
     `CREATE INDEX IF NOT EXISTS idx_lounge_subs_token ON lounge_subscribers(token)`,
     // Addresses that clicked unsubscribe: never added back from the cabin list, only by their own sign-up.
+    // Gifts to Cruising for Change taken through Stripe Checkout. One row per checkout; the webhook marks it paid.
+    `CREATE TABLE IF NOT EXISTS donations (
+      id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      session_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      amount_cents INTEGER NOT NULL,
+      fee_cents INTEGER NOT NULL DEFAULT 0,
+      paid_cents INTEGER,
+      name TEXT,
+      email TEXT,
+      note TEXT,
+      mode TEXT,
+      paid_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_donations_session ON donations(session_id)`,
+    // The Drifters Shop: a catalog of items, and one order per checkout (paid through Stripe).
+    `CREATE TABLE IF NOT EXISTS shop_items (
+      id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER,
+      name TEXT NOT NULL,
+      price_cents INTEGER NOT NULL,
+      image_url TEXT,
+      blurb TEXT,
+      maker TEXT,
+      charity_cents INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1
+    )`,
+    `CREATE TABLE IF NOT EXISTS shop_orders (
+      id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      cabin_id TEXT,
+      res_number TEXT,
+      name TEXT,
+      email TEXT,
+      items TEXT NOT NULL,
+      items_cents INTEGER NOT NULL,
+      shipping_cents INTEGER NOT NULL DEFAULT 0,
+      total_cents INTEGER NOT NULL,
+      charity_cents INTEGER NOT NULL DEFAULT 0,
+      delivery TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      session_id TEXT,
+      paid_at INTEGER,
+      paid_cents INTEGER,
+      mode TEXT,
+      ship_to TEXT,
+      note TEXT,
+      handed_out_at INTEGER,
+      shipped_at INTEGER,
+      tracking TEXT
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_shop_orders_session ON shop_orders(session_id)`,
     // The result of a prize drawing: who won, when, and how many were in the pool. One row per draw.
     `CREATE TABLE IF NOT EXISTS lounge_draws (
       id TEXT PRIMARY KEY,
@@ -264,6 +319,8 @@ export async function ensureSchema(db) {
     'ALTER TABLE lounge_events ADD COLUMN link_label TEXT',
     'ALTER TABLE lounge_events ADD COLUMN link_url TEXT',
     'ALTER TABLE lounge_pirates ADD COLUMN parts TEXT',
+    // A shop item can come in choices (sizes): a comma separated list, one quantity per choice.
+    'ALTER TABLE shop_items ADD COLUMN options TEXT',
   ];
   for (const sql of migrations) {
     try {
@@ -927,6 +984,142 @@ export async function pendingCabinEmails(db) {
 
 export function setPostEmailed(db, id, ts) {
   return db.prepare('UPDATE lounge_posts SET emailed_at = ? WHERE id = ?').bind(ts, id).run();
+}
+
+// ---- donations (Stripe Checkout) ----
+export function insertDonation(db, d) {
+  return db
+    .prepare('INSERT INTO donations (id, created_at, status, amount_cents, fee_cents, name, email, note) VALUES (?,?,?,?,?,?,?,?)')
+    .bind(d.id, d.created_at, 'pending', d.amount_cents, d.fee_cents || 0, d.name || '', d.email || '', d.note || '')
+    .run();
+}
+
+export function setDonationSession(db, id, sessionId) {
+  return db.prepare('UPDATE donations SET session_id = ? WHERE id = ?').bind(sessionId, id).run();
+}
+
+/** Marks a pending gift paid. Returns true only the first time (so the thank-you goes out once, even if Stripe resends the event). */
+export async function markDonationPaid(db, id, f) {
+  const r = await db
+    .prepare(
+      `UPDATE donations SET status = 'paid', paid_at = ?, paid_cents = ?, mode = ?,
+         name = CASE WHEN COALESCE(name, '') <> '' THEN name WHEN ? <> '' THEN ? ELSE name END,
+         email = CASE WHEN ? <> '' THEN ? ELSE email END,
+         session_id = COALESCE(session_id, ?)
+       WHERE id = ? AND status = 'pending'`
+    )
+    .bind(f.paid_at, f.paid_cents, f.mode, f.name || '', f.name || '', f.email || '', f.email || '', f.session_id || null, id)
+    .run();
+  return !!(r.meta && r.meta.changes);
+}
+
+export function getDonation(db, id) {
+  return db.prepare('SELECT * FROM donations WHERE id = ?').bind(id).first();
+}
+
+export async function listDonations(db, limit = 500) {
+  const rows = await db.prepare('SELECT * FROM donations ORDER BY created_at DESC LIMIT ?').bind(limit).all();
+  return rows.results || [];
+}
+
+// ---- the Drifters Shop ----
+const SHOP_ITEM_COLS = ['name', 'price_cents', 'image_url', 'blurb', 'maker', 'charity_cents', 'sort_order', 'active', 'options'];
+
+export async function listShopItems(db, onlyActive) {
+  const rows = await db.prepare(`SELECT * FROM shop_items ${onlyActive ? 'WHERE active = 1' : ''} ORDER BY sort_order ASC, created_at ASC LIMIT 200`).all();
+  return rows.results || [];
+}
+
+export function getShopItem(db, id) {
+  return db.prepare('SELECT * FROM shop_items WHERE id = ?').bind(id).first();
+}
+
+/** row.id present = update the columns sent; absent = insert. */
+export async function saveShopItem(db, row) {
+  const now = Date.now();
+  if (row.id) {
+    const cols = [];
+    const args = [];
+    for (const k of SHOP_ITEM_COLS) if (row[k] !== undefined) { cols.push(`${k} = ?`); args.push(row[k]); }
+    if (!cols.length) return row.id;
+    cols.push('updated_at = ?');
+    args.push(now, row.id);
+    await db.prepare(`UPDATE shop_items SET ${cols.join(', ')} WHERE id = ?`).bind(...args).run();
+    return row.id;
+  }
+  const id = crypto.randomUUID();
+  const ks = SHOP_ITEM_COLS.filter((k) => row[k] !== undefined);
+  await db
+    .prepare(`INSERT INTO shop_items (id, created_at, ${ks.join(', ')}) VALUES (?, ?, ${ks.map(() => '?').join(', ')})`)
+    .bind(id, now, ...ks.map((k) => row[k]))
+    .run();
+  return id;
+}
+
+export function deleteShopItem(db, id) {
+  return db.prepare('DELETE FROM shop_items WHERE id = ?').bind(id).run();
+}
+
+export function insertShopOrder(db, o) {
+  return db
+    .prepare(
+      `INSERT INTO shop_orders (id, created_at, cabin_id, res_number, name, email, items, items_cents, shipping_cents, total_cents, charity_cents, delivery, note, status, mode, ship_to)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+    .bind(o.id, o.created_at, o.cabin_id, o.res_number || '', o.name || '', o.email || '', o.items, o.items_cents, o.shipping_cents, o.total_cents, o.charity_cents, o.delivery, o.note || '', o.status || 'pending', o.mode || null, o.ship_to || null)
+    .run();
+}
+
+export function setShopOrderSession(db, id, sessionId) {
+  return db.prepare('UPDATE shop_orders SET session_id = ? WHERE id = ?').bind(sessionId, id).run();
+}
+
+export function getShopOrder(db, id) {
+  return db.prepare('SELECT * FROM shop_orders WHERE id = ?').bind(id).first();
+}
+
+/** Marks a pending order paid. True only the first time, so the emails go out once even if Stripe resends the event. */
+export async function markShopOrderPaid(db, id, f) {
+  const r = await db
+    .prepare(
+      `UPDATE shop_orders SET status = 'paid', paid_at = ?, paid_cents = ?, mode = ?,
+         email = CASE WHEN ? <> '' THEN ? ELSE email END,
+         ship_to = CASE WHEN ? <> '' THEN ? ELSE ship_to END,
+         session_id = COALESCE(session_id, ?)
+       WHERE id = ? AND status = 'pending'`
+    )
+    .bind(f.paid_at, f.paid_cents, f.mode, f.email || '', f.email || '', f.ship_to || '', f.ship_to || '', f.session_id || null, id)
+    .run();
+  return !!(r.meta && r.meta.changes);
+}
+
+export async function listShopOrders(db, opts) {
+  const o = opts || {};
+  const where = [];
+  const args = [];
+  if (o.cabinId) { where.push('cabin_id = ?'); args.push(o.cabinId); }
+  if (o.paidOnly) where.push("status = 'paid'");
+  // Paid or reserved (a pre-order): what a guest sees as theirs and what has to be made. Canceled and unfinished checkouts are left out.
+  if (o.active) where.push("status IN ('paid','reserved')");
+  const rows = await db.prepare(`SELECT * FROM shop_orders ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT ?`).bind(...args, o.limit || 1000).all();
+  return rows.results || [];
+}
+
+/** Pre-orders are marked paid (money collected another way), un-marked, or canceled by hand. */
+export function updateShopOrderStatus(db, id, f) {
+  const cols = [];
+  const args = [];
+  for (const k of ['status', 'paid_at', 'paid_cents', 'shipping_cents', 'total_cents']) if (f[k] !== undefined) { cols.push(`${k} = ?`); args.push(f[k]); }
+  if (!cols.length) return null;
+  return db.prepare(`UPDATE shop_orders SET ${cols.join(', ')} WHERE id = ?`).bind(...args, id).run();
+}
+
+export function updateShopOrderFulfilment(db, id, f) {
+  const cols = [];
+  const args = [];
+  for (const k of ['handed_out_at', 'shipped_at', 'tracking']) if (f[k] !== undefined) { cols.push(`${k} = ?`); args.push(f[k]); }
+  if (!cols.length) return null;
+  return db.prepare(`UPDATE shop_orders SET ${cols.join(', ')} WHERE id = ?`).bind(...args, id).run();
 }
 
 // ---- prize drawings ----

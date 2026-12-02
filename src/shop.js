@@ -1,0 +1,472 @@
+// The Drifters Shop: handmade items (koozies, keycard holders, more to come) that a signed-in cabin orders and
+// pays for through Stripe Checkout, picked up on the ship at registration or shipped.
+//
+//   page            GET  /drifters/shop             (drawn in lounge.js)
+//   guest checkout  POST /drifters/shop/checkout    (routed in lounge.js, priced and created here)
+//   Stripe notice   metadata.kind === 'shop'        (worker.js passes shopOrderPaid to the webhook)
+//   admin           /api/admin/shop...              items, settings, orders, handed out / shipped
+//
+// Prices, shipping and the charity amount are all worked out HERE from the database. A browser only says
+// "this many of these items"; it can never set a price.
+
+import { json } from './util.js';
+import { requireAdmin } from './auth.js';
+import { createCheckoutSession, money, sendMail, list, esc, clip, stripeMode } from './stripe.js';
+import {
+  ensureSchema,
+  getLoungeSettings,
+  setLoungeSetting,
+  listShopItems,
+  getShopItem,
+  saveShopItem,
+  deleteShopItem,
+  insertShopOrder,
+  setShopOrderSession,
+  getShopOrder,
+  markShopOrderPaid,
+  listShopOrders,
+  updateShopOrderFulfilment,
+  updateShopOrderStatus,
+} from './db.js';
+
+const SITE = 'https://parrotheadscruise.com';
+export const MAX_QTY = 20; // of one item in one order
+
+// ---- shipping: "up to N items | price", one per line, set in Admin ----
+export function parseShipping(text) {
+  const tiers = [];
+  for (const line of String(text || '').split('\n')) {
+    const m = /^\s*(\d{1,3})\s*[|:,]\s*\$?\s*(\d{1,4}(?:\.\d{1,2})?)\s*$/.exec(line);
+    if (!m) continue;
+    const upto = Number(m[1]);
+    if (upto > 0) tiers.push({ upto, cents: Math.round(parseFloat(m[2]) * 100) });
+  }
+  return tiers.sort((a, b) => a.upto - b.upto);
+}
+
+/** The shipping price for an order of `count` items, or null when no tier covers that many. */
+export function shippingCents(tiers, count) {
+  for (const t of tiers) if (count <= t.upto) return t.cents;
+  return null;
+}
+
+// ---- pricing ----
+/** The choices an item comes in ("Men's S, Men's M"), as a clean list. An item with none has no choices to make. */
+export function optionList(text) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of String(text || '').split(/[,\n]/)) {
+    const o = raw.trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (o && !seen.has(o.toLowerCase())) { seen.add(o.toLowerCase()); out.push(o); }
+  }
+  return out.slice(0, 40);
+}
+
+/** qtys is { itemId: quantity } or, for an item with choices, { "itemId|Men's L": quantity }. Returns { error } or the priced order. */
+export function priceOrder(items, qtys, delivery, tiers) {
+  if (!qtys || typeof qtys !== 'object' || Array.isArray(qtys)) return { error: 'bad_request' };
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const lines = [];
+  let count = 0;
+  let itemsCents = 0;
+  let charity = 0;
+  for (const [key, raw] of Object.entries(qtys)) {
+    const cut = key.indexOf('|');
+    const id = cut < 0 ? key : key.slice(0, cut);
+    const size = cut < 0 ? '' : key.slice(cut + 1);
+    const it = byId.get(id);
+    if (!it) return { error: 'bad_item' };
+    const opts = optionList(it.options);
+    // An item with choices takes one of its own choices; an item without takes none.
+    if (opts.length ? !opts.includes(size) : size) return { error: 'bad_item' };
+    const q = typeof raw === 'number' ? (Number.isInteger(raw) ? raw : NaN) : typeof raw === 'string' && /^\d{1,2}$/.test(raw.trim()) ? Number(raw) : NaN;
+    if (!(q >= 0 && q <= MAX_QTY)) return { error: 'bad_qty' };
+    if (q === 0) continue;
+    // The choice rides in the name, so every email, list and tally already says "Drifters shirt (Men's L)".
+    lines.push({ id, name: size ? `${it.name} (${size})` : it.name, size, price_cents: it.price_cents, qty: q, charity_cents: it.charity_cents || 0 });
+    count += q;
+    itemsCents += q * it.price_cents;
+    charity += q * (it.charity_cents || 0);
+  }
+  if (!count) return { error: 'empty' };
+  let shipping = 0;
+  if (delivery === 'ship') {
+    shipping = shippingCents(tiers, count);
+    if (shipping === null) return { error: 'no_shipping' };
+  } else if (delivery !== 'pickup') {
+    return { error: 'bad_delivery' };
+  }
+  return { lines, count, items_cents: itemsCents, shipping_cents: shipping, total_cents: itemsCents + shipping, charity_cents: charity };
+}
+
+// ---- pre-orders: reserve now, pay later, no Stripe ----
+// Until the shop takes payments, a guest only reserves. The order is kept, the guest and the team are emailed, and the
+// money is collected another way (the admin ticks "Paid" when it is). Pick up on the ship is the only choice.
+export const shopMode = (settings) => (settings && settings.shop_mode === 'pay' ? 'pay' : 'preorder');
+
+export async function shopReserve(env, cabin, body) {
+  await ensureSchema(env.DB);
+  const settings = await getLoungeSettings(env.DB);
+  // A test cabin (reservation 999...) can reserve while the shop is closed, so a launch can be tested before guests see anything.
+  if (settings.shop_open !== '1' && !String(cabin.res_number || '').startsWith('999')) return { status: 404, body: { error: 'closed' } };
+  if (shopMode(settings) !== 'preorder') return { status: 404, body: { error: 'closed' } };
+  const items = await listShopItems(env.DB, true);
+  const priced = priceOrder(items, body && body.items, 'pickup', []);
+  if (priced.error) return { status: 400, body: { error: priced.error } };
+  // The listed prices are for pick up on the ship. Shipping is extra: priced from the shipping lines in Admin when they cover
+  // this many items, otherwise left at $0.00 for the team to quote (the guest is told it is extra and will be confirmed).
+  const delivery = body && body.delivery === 'ship' ? 'ship' : 'pickup';
+  let shipping = 0;
+  let shipTo = null;
+  if (delivery === 'ship') {
+    const a = (body && body.address) || {};
+    const addr = { name: clip(a.name, 80), line1: clip(a.line1, 100), line2: clip(a.line2, 100), city: clip(a.city, 60), state: clip(a.state, 30), postal_code: clip(a.postal_code, 12), country: 'US' };
+    if (!addr.name || !addr.line1 || !addr.city || !addr.state || !addr.postal_code) return { status: 400, body: { error: 'bad_address' } };
+    shipTo = JSON.stringify(addr);
+    const c = shippingCents(parseShipping(settings.shop_shipping), priced.count);
+    if (c !== null) shipping = c;
+  }
+  const id = crypto.randomUUID();
+  const email = list(String(cabin.email || '').replace(/[;\s]+/g, ',')).find((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) || '';
+  await insertShopOrder(env.DB, {
+    id,
+    created_at: Date.now(),
+    cabin_id: cabin.id,
+    res_number: cabin.res_number,
+    name: cabin.name,
+    email,
+    items: JSON.stringify(priced.lines),
+    items_cents: priced.items_cents,
+    shipping_cents: shipping,
+    total_cents: priced.total_cents + shipping,
+    charity_cents: priced.charity_cents,
+    delivery,
+    note: clip(body.note, 300),
+    status: 'reserved',
+    mode: 'preorder',
+    ship_to: shipTo,
+  });
+  const row = await getShopOrder(env.DB, id);
+  await orderConfirmation(env, row, settings);
+  await orderAlert(env, row);
+  return { status: 200, body: { ok: true, reserved: true } };
+}
+
+/** A guest cancels their own reservation, until it has been handed over. */
+export async function shopCancel(env, cabin, id) {
+  await ensureSchema(env.DB);
+  const o = await getShopOrder(env.DB, clip(id, 60));
+  if (!o || o.cabin_id !== cabin.id || o.mode !== 'preorder') return { status: 404, body: { error: 'not_found' } };
+  if (o.status !== 'reserved' || o.handed_out_at) return { status: 400, body: { error: 'cannot_cancel' } };
+  await updateShopOrderStatus(env.DB, o.id, { status: 'canceled' });
+  return { status: 200, body: { ok: true } };
+}
+
+// ---- guest checkout ----
+export async function shopCheckout(env, cabin, body, pass) {
+  if (!env.STRIPE_SECRET_KEY) return { status: 503, body: { error: 'not_configured' } };
+  await ensureSchema(env.DB);
+  const settings = await getLoungeSettings(env.DB);
+  if (settings.shop_open !== '1') return { status: 404, body: { error: 'closed' } };
+  const items = await listShopItems(env.DB, true);
+  const priced = priceOrder(items, body && body.items, body && body.delivery, parseShipping(settings.shop_shipping));
+  if (priced.error) return { status: 400, body: { error: priced.error } };
+  const id = crypto.randomUUID();
+  const email = list(String(cabin.email || '').replace(/[;\s]+/g, ',')).find((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) || '';
+  await insertShopOrder(env.DB, {
+    id,
+    created_at: Date.now(),
+    cabin_id: cabin.id,
+    res_number: cabin.res_number,
+    name: cabin.name,
+    email,
+    items: JSON.stringify(priced.lines),
+    items_cents: priced.items_cents,
+    shipping_cents: priced.shipping_cents,
+    total_cents: priced.total_cents,
+    charity_cents: priced.charity_cents,
+    delivery: body.delivery,
+    note: clip(body.note, 300),
+  });
+  const lines = priced.lines.map((l) => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.price_cents, product_data: { name: l.name } } }));
+  if (priced.shipping_cents) lines.push({ quantity: 1, price_data: { currency: 'usd', unit_amount: priced.shipping_cents, product_data: { name: 'Shipping' } } });
+  const tail = pass ? `&s=${encodeURIComponent(pass)}` : '';
+  const params = {
+    mode: 'payment',
+    line_items: lines,
+    success_url: `${SITE}/drifters/shop?paid=1${tail}`,
+    cancel_url: `${SITE}/drifters/shop?canceled=1${tail}`,
+    client_reference_id: id,
+    customer_email: email || undefined,
+    metadata: { kind: 'shop', order_id: id, res: String(cabin.res_number || '') },
+    payment_intent_data: { description: 'Drifters Shop order', metadata: { kind: 'shop', order_id: id } },
+  };
+  if (body.delivery === 'ship') params.shipping_address_collection = { allowed_countries: ['US'] };
+  try {
+    const session = await createCheckoutSession(env, params, 'shop-' + id);
+    await setShopOrderSession(env.DB, id, session.id);
+    return { status: 200, body: { ok: true, url: session.url } };
+  } catch (e) {
+    console.error('shop checkout failed', String((e && e.message) || e));
+    return { status: 502, body: { error: 'could_not_start' } };
+  }
+}
+
+// ---- Stripe says an order was paid ----
+export async function shopOrderPaid(env, session, meta) {
+  const o = await getShopOrder(env.DB, meta.order_id);
+  if (!o) return;
+  const ci = session.collected_information || {};
+  const sd = ci.shipping_details || session.shipping_details || null;
+  const shipTo = sd ? JSON.stringify(Object.assign({ name: sd.name || '' }, sd.address || {})) : '';
+  const details = session.customer_details || {};
+  const first = await markShopOrderPaid(env.DB, o.id, {
+    paid_at: Date.now(),
+    paid_cents: Number(session.amount_total) || o.total_cents,
+    mode: session.livemode ? 'live' : 'test',
+    email: clip(details.email || session.customer_email, 160).toLowerCase(),
+    ship_to: shipTo,
+    session_id: session.id,
+  });
+  if (!first) return; // Stripe resent the notice: the emails already went out
+  const row = await getShopOrder(env.DB, o.id);
+  await orderConfirmation(env, row);
+  await orderAlert(env, row);
+}
+
+function itemsOf(row) {
+  try {
+    return JSON.parse(row.items || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function addressLines(row) {
+  try {
+    const a = JSON.parse(row.ship_to || '{}');
+    return [a.name, a.line1, a.line2, [a.city, a.state, a.postal_code].filter(Boolean).join(', '), a.country].filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function reservationMessage(row, settings) {
+  const items = itemsOf(row);
+  const first = String(row.name || '').trim().split(/\s+/)[0];
+  const pay = clip((settings && settings.shop_paynote) || '', 300) || 'We will email you how to pay before the cruise.';
+  const rows = items.map((l) => `${l.qty} x ${l.name}  ${money(l.qty * l.price_cents)}`);
+  const ship = row.delivery === 'ship';
+  if (ship) rows.push(row.shipping_cents ? `Shipping and handling  ${money(row.shipping_cents)}` : 'Shipping and handling  to be confirmed');
+  rows.push(`Total  ${money(row.total_cents)}${ship && !row.shipping_cents ? ' plus shipping and handling' : ''}`);
+  const how = ship
+    ? `We will ship it to:\n${addressLines(row).join('\n')}\n\nThe prices above are the pick up prices, so shipping and handling is extra.${row.shipping_cents ? '' : ' We will email you the cost before you pay.'}`
+    : 'Pick it up on the ship at registration.';
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
+  <p style="margin:0 0 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a6d1f;">The Drifters Shop</p>
+  <h2 style="margin:0 0 10px;color:#081627;">Thank you${first ? ', ' + esc(first) : ''}! Your pre-order is reserved.</h2>
+  <ul style="margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.7;">${rows.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+  <p style="margin:0 0 12px;font-size:15px;"><b>Nothing has been charged.</b> ${esc(pay)}</p>
+  <p style="margin:0 0 12px;font-size:15px;">${esc(how).replace(/\n/g, '<br>')} Need to change it? Open the shop and cancel the reservation, then reserve again.</p>
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. Sold to benefit Cruising for Change.</p>
+  <p style="margin:16px 0;"><a href="${SITE}/drifters/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the shop</a></p>
+  <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
+</div>`;
+  const text = `Thank you${first ? ', ' + first : ''}! Your pre-order is reserved.\n\n${rows.join('\n')}\n\nNothing has been charged. ${pay}\n\n${how} Need to change it? Open the shop and cancel the reservation, then reserve again.\n\nHandmade by Ron & Lori Judd. Sold to benefit Cruising for Change.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
+  return { subject: 'Your Drifters Shop pre-order is reserved', html, text };
+}
+
+export function orderConfirmMessage(row) {
+  const test = row.mode === 'test';
+  const items = itemsOf(row);
+  const first = String(row.name || '').trim().split(/\s+/)[0];
+  const how = row.delivery === 'ship' ? 'We will ship it to the address you gave and email you the tracking number.' : 'Pick it up on the ship at registration. Nothing more to pay.';
+  const rows = items.map((l) => `${l.qty} x ${l.name}  ${money(l.qty * l.price_cents)}`);
+  if (row.shipping_cents) rows.push(`Shipping  ${money(row.shipping_cents)}`);
+  rows.push(`Total  ${money(row.paid_cents != null ? row.paid_cents : row.total_cents)}`);
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
+  <p style="margin:0 0 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a6d1f;">The Drifters Shop</p>
+  <h2 style="margin:0 0 10px;color:#081627;">Thank you${first ? ', ' + esc(first) : ''}! Your order is in.</h2>
+  <ul style="margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.7;">${rows.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+  <p style="margin:0 0 12px;font-size:15px;">${esc(how)}</p>
+  ${row.delivery === 'ship' && addressLines(row).length ? `<p style="margin:0 0 12px;font-size:14px;color:#445;"><b>Shipping to:</b><br>${addressLines(row).map(esc).join('<br>')}</p>` : ''}
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. $${(row.charity_cents / 100).toFixed(2)} of this order is committed to Cruising for Change. Stripe also emails you a receipt.</p>
+  <p style="margin:16px 0;"><a href="${SITE}/drifters/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the shop</a></p>
+  <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
+</div>`;
+  const text = `Thank you${first ? ', ' + first : ''}! Your order is in.\n\n${rows.join('\n')}\n\n${how}${row.delivery === 'ship' && addressLines(row).length ? '\n\nShipping to:\n' + addressLines(row).join('\n') : ''}\n\nHandmade by Ron & Lori Judd. $${(row.charity_cents / 100).toFixed(2)} of this order is committed to Cruising for Change. Stripe also emails you a receipt.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
+  return { subject: `${test ? '[Test] ' : ''}Your Drifters Shop order`, html, text };
+}
+
+async function orderConfirmation(env, row, settings) {
+  if (!row.email) return false;
+  const m = row.status === 'reserved' ? reservationMessage(row, settings) : orderConfirmMessage(row);
+  return sendMail(env, { to: [row.email], subject: m.subject, html: m.html, text: m.text, replyTo: list(env.DRIP_REPLY_TO || env.LEAD_NOTIFY_EMAILS) });
+}
+
+async function orderAlert(env, row) {
+  // An order from a test cabin (reservation 999...) alerts only the test inbox, never the whole team.
+  const testInbox = String(env.TEST_EMAIL_REDIRECTS || '').split(',').map((p) => (p.split('=')[1] || '').trim()).filter(Boolean);
+  const to = String(row.res_number || '').startsWith('999') && testInbox.length ? testInbox : list(env.LEAD_NOTIFY_EMAILS || env.ADMIN_EMAILS);
+  const reserved = row.status === 'reserved';
+  const test = row.mode === 'test';
+  const items = itemsOf(row).map((l) => `${l.qty} x ${l.name}`);
+  const ship = row.delivery === 'ship';
+  const subject = `${test ? '[Test] ' : ''}${reserved ? 'Shop pre-order' : 'Shop order'}: Res ${row.res_number || 'not on file'}, ${row.name || '(no name)'}, ${money(row.paid_cents != null ? row.paid_cents : row.total_cents)}`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
+  <p style="margin:0 0 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a6d1f;">${test ? 'Test order' : reserved ? 'New pre-order' : 'New order'} &middot; Drifters Shop</p>
+  <h2 style="margin:0 0 4px;color:#081627;">Reservation ${esc(row.res_number || 'not on file')}</h2>
+  <p style="margin:0 0 12px;font-size:16px;">${esc(row.name || '')}</p>
+  <ul style="margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.6;">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+  <p style="margin:0 0 6px;"><b>${ship ? 'Ship it' : 'Pick up on the ship at registration'}</b>${ship ? ' (shipping ' + money(row.shipping_cents) + ')' : ''}</p>
+  ${ship && addressLines(row).length ? `<p style="margin:0 0 10px;">${addressLines(row).map(esc).join('<br>')}</p>` : ''}
+  ${row.note ? `<p style="margin:0 0 10px;"><b>Note:</b> ${esc(row.note)}</p>` : ''}
+  ${reserved ? `<p style="margin:0 0 10px;"><b>Reserved, not paid:</b> ${esc(money(row.total_cents))} to collect${ship && !row.shipping_cents ? ', plus shipping to quote' : ''}.</p>` : `<p style="margin:0 0 10px;"><b>Paid:</b> ${esc(money(row.paid_cents != null ? row.paid_cents : row.total_cents))}. Committed to Cruising for Change: ${esc(money(row.charity_cents))}.</p>`}
+  <p style="margin:16px 0;"><a href="${SITE}/admin/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the orders</a></p>
+</div>`;
+  const text = `${subject}${reserved ? ' (reserved, not paid)' : ''}\n\n${items.join('\n')}\n${ship ? 'Ship it (shipping ' + money(row.shipping_cents) + ')\n' + addressLines(row).join('\n') : 'Pick up on the ship at registration'}${row.note ? '\nNote: ' + row.note : ''}\n\n${SITE}/admin/shop`;
+  return sendMail(env, { to, subject, html, text });
+}
+
+async function shippingQuoteEmail(env, row) {
+  if (!row || !row.email) return false;
+  const first = String(row.name || '').trim().split(/\s+/)[0];
+  const subject = 'Shipping for your Drifters Shop pre-order';
+  const body = `Shipping and handling for your pre-order is ${money(row.shipping_cents)}, so your new total is ${money(row.total_cents)}. Nothing has been charged yet.`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;"><h2 style="margin:0 0 10px;color:#081627;">Shipping for your pre-order${first ? ', ' + esc(first) : ''}</h2><p style="margin:0 0 12px;font-size:15px;">${esc(body)}</p><p style="margin:0 0 12px;font-size:15px;">If you would rather pick it up on the ship at registration, open the shop, cancel the reservation and reserve again with pick up.</p><p style="margin:18px 0 0;">Fins up!<br>Lori, Dawn and Brent</p></div>`;
+  return sendMail(env, { to: [row.email], subject, html, text: `${body}\n\nIf you would rather pick it up on the ship at registration, open the shop, cancel the reservation and reserve again with pick up.\n\nFins up!\nLori, Dawn and Brent`, replyTo: list(env.DRIP_REPLY_TO || env.LEAD_NOTIFY_EMAILS) });
+}
+
+async function shippedEmail(env, row) {
+  if (!row.email || !row.tracking) return false;
+  const first = String(row.name || '').trim().split(/\s+/)[0];
+  const subject = `${row.mode === 'test' ? '[Test] ' : ''}Your Drifters Shop order has shipped`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;"><h2 style="margin:0 0 10px;color:#081627;">Good news${first ? ', ' + esc(first) : ''}: it shipped!</h2><p style="margin:0 0 12px;font-size:15px;">Tracking: <b>${esc(row.tracking)}</b></p><p style="margin:18px 0 0;">Fins up!<br>Lori, Dawn and Brent</p></div>`;
+  return sendMail(env, { to: [row.email], subject, html, text: `Good news${first ? ', ' + first : ''}: it shipped!\n\nTracking: ${row.tracking}\n\nFins up!\nLori, Dawn and Brent`, replyTo: list(env.DRIP_REPLY_TO || env.LEAD_NOTIFY_EMAILS) });
+}
+
+// ---- admin ----
+function cleanItem(b) {
+  const row = {};
+  if (b.id) row.id = clip(b.id, 60);
+  if (b.name !== undefined) row.name = clip(b.name, 120);
+  if (b.price !== undefined) {
+    const c = Math.round(Number(String(b.price).replace(/[$,\s]/g, '')) * 100);
+    row.price_cents = c >= 50 && c <= 100000 ? c : NaN;
+  }
+  if (b.image_url !== undefined) {
+    const u = clip(b.image_url, 500);
+    row.image_url = /^(\/[^\s]*|https:\/\/[^\s]+)$/.test(u) ? u : '';
+  }
+  if (b.blurb !== undefined) row.blurb = clip(b.blurb, 300);
+  if (b.maker !== undefined) row.maker = clip(b.maker, 80);
+  if (b.charity !== undefined) {
+    const c = Math.round(Number(String(b.charity || 0).replace(/[$,\s]/g, '')) * 100);
+    row.charity_cents = c >= 0 && c <= 100000 ? c : NaN;
+  }
+  if (b.options !== undefined) row.options = optionList(b.options).join(', ');
+  if (b.sort_order !== undefined) row.sort_order = Math.max(0, Math.min(999, parseInt(b.sort_order, 10) || 0));
+  if (b.active !== undefined) row.active = b.active ? 1 : 0;
+  return row;
+}
+
+export async function handleShopAdmin(request, env, url) {
+  const admin = await requireAdmin(request, env);
+  if (!admin) return json({ error: 'unauthorized' }, 401);
+  await ensureSchema(env.DB);
+  const path = url.pathname;
+
+  if (path === '/api/admin/shop' && request.method === 'GET') {
+    const [items, orders, settings] = await Promise.all([listShopItems(env.DB, false), listShopOrders(env.DB, { paidOnly: false }), getLoungeSettings(env.DB)]);
+    const paid = orders.filter((o) => o.status === 'paid');
+    if (url.searchParams.get('format') === 'csv') {
+      const escCsv = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      const lines = ['date,status,mode,reservation,name,email,items,delivery,shipping,total,ship_to,note,handed_out,shipped,tracking'].concat(
+        orders.map((o) => [new Date(o.created_at).toISOString(), o.status, o.mode || '', o.res_number, o.name, o.email, itemsOf(o).map((l) => l.qty + ' x ' + l.name).join('; '), o.delivery, (o.shipping_cents / 100).toFixed(2), (o.total_cents / 100).toFixed(2), addressLines(o).join(' / '), o.note, o.handed_out_at ? new Date(o.handed_out_at).toISOString() : '', o.shipped_at ? new Date(o.shipped_at).toISOString() : '', o.tracking].map(escCsv).join(','))
+      );
+      return new Response(lines.join('\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="shop-orders.csv"', 'Cache-Control': 'no-store' } });
+    }
+    const live = paid.filter((o) => o.mode !== 'test');
+    const reserved = orders.filter((o) => o.status === 'reserved');
+    // What has to be made: every real order that is paid or reserved. Test orders and canceled ones are left out.
+    const toMake = {};
+    for (const o of live.concat(reserved)) for (const l of itemsOf(o)) toMake[l.name] = (toMake[l.name] || 0) + l.qty;
+    return json({
+      items,
+      orders: orders.map((o) => Object.assign({}, o, { lines: itemsOf(o), address: addressLines(o) })),
+      settings: { open: settings.shop_open === '1', orderby: settings.shop_orderby || '', shipping: settings.shop_shipping || '', mode: shopMode(settings), paynote: settings.shop_paynote || '' },
+      totals: { live_orders: live.length, live_cents: live.reduce((n, o) => n + (o.paid_cents || 0), 0), charity_cents: live.reduce((n, o) => n + (o.charity_cents || 0), 0), test_orders: paid.length - live.length, reserved_orders: reserved.length, reserved_cents: reserved.reduce((n, o) => n + (o.total_cents || 0), 0) },
+      to_make: Object.entries(toMake).map(([name, qty]) => ({ name, qty })),
+      stripe: { configured: !!env.STRIPE_SECRET_KEY, webhook: !!env.STRIPE_WEBHOOK_SECRET, mode: env.STRIPE_SECRET_KEY ? stripeMode(env) : '' },
+    });
+  }
+
+  if (request.method !== 'POST') return json({ error: 'not_found' }, 404);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'bad_request' }, 400);
+  }
+
+  if (path === '/api/admin/shop/item') {
+    const row = cleanItem(body);
+    if (Number.isNaN(row.price_cents)) return json({ error: 'The price must be between $0.50 and $1,000.00.' }, 400);
+    if (Number.isNaN(row.charity_cents)) return json({ error: 'The charity amount must be between $0.00 and $1,000.00.' }, 400);
+    if (!row.id && (!row.name || row.price_cents === undefined)) return json({ error: 'An item needs a name and a price.' }, 400);
+    if (row.id && !(await getShopItem(env.DB, row.id))) return json({ error: 'not_found' }, 404);
+    if (row.price_cents !== undefined && row.charity_cents !== undefined && row.charity_cents > row.price_cents) return json({ error: 'The charity amount cannot be more than the price.' }, 400);
+    const id = await saveShopItem(env.DB, row);
+    return json({ ok: true, id });
+  }
+  if (path === '/api/admin/shop/item/delete') {
+    const id = clip(body.id, 60);
+    if (!id) return json({ error: 'missing_id' }, 400);
+    await deleteShopItem(env.DB, id);
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/shop/settings') {
+    if (body.open !== undefined) await setLoungeSetting(env.DB, 'shop_open', body.open ? '1' : '0');
+    if (body.orderby !== undefined) await setLoungeSetting(env.DB, 'shop_orderby', clip(body.orderby, 80));
+    if (body.shipping !== undefined) await setLoungeSetting(env.DB, 'shop_shipping', clip(body.shipping, 600));
+    if (body.mode !== undefined) await setLoungeSetting(env.DB, 'shop_mode', body.mode === 'pay' ? 'pay' : 'preorder');
+    if (body.paynote !== undefined) await setLoungeSetting(env.DB, 'shop_paynote', clip(body.paynote, 300));
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/shop/order') {
+    const id = clip(body.id, 60);
+    const o = id && (await getShopOrder(env.DB, id));
+    if (!o) return json({ error: 'not_found' }, 404);
+    const f = {};
+    if (body.handed_out !== undefined) f.handed_out_at = body.handed_out ? o.handed_out_at || Date.now() : null;
+    if (body.shipped !== undefined) f.shipped_at = body.shipped ? o.shipped_at || Date.now() : null;
+    if (body.tracking !== undefined) f.tracking = clip(body.tracking, 120);
+    await updateShopOrderFulfilment(env.DB, id, f);
+    // A pre-order is paid some other way, so the team ticks it paid here (or unticks it), or cancels it.
+    if (o.mode === 'preorder') {
+      // The shipping and handling for a shipped pre-order, set (or changed) by hand until it is paid.
+      if (body.shipping !== undefined && o.delivery === 'ship' && o.status === 'reserved') {
+        const c = Math.round(Number(String(body.shipping).replace(/[$,\s]/g, '')) * 100);
+        if (!(c >= 0 && c <= 50000)) return json({ error: 'The shipping must be between $0.00 and $500.00.' }, 400);
+        await updateShopOrderStatus(env.DB, id, { shipping_cents: c, total_cents: o.items_cents + c });
+        if (c > 0 && c !== o.shipping_cents) await shippingQuoteEmail(env, await getShopOrder(env.DB, id));
+      }
+      if (body.paid !== undefined && (o.status === 'reserved' || o.status === 'paid')) {
+        await updateShopOrderStatus(env.DB, id, body.paid ? { status: 'paid', paid_at: o.paid_at || Date.now(), paid_cents: o.total_cents } : { status: 'reserved', paid_at: null, paid_cents: null });
+      }
+      if (body.canceled !== undefined) {
+        if (body.canceled && (o.status === 'reserved' || o.status === 'paid')) await updateShopOrderStatus(env.DB, id, { status: 'canceled' });
+        else if (!body.canceled && o.status === 'canceled') await updateShopOrderStatus(env.DB, id, o.paid_at ? { status: 'paid' } : { status: 'reserved' });
+      }
+    }
+    // The guest is told when an order is shipped AND has a tracking number: whichever of the two is done last sends it,
+    // and a changed tracking number on a shipped order sends the new one.
+    const after = await getShopOrder(env.DB, id);
+    let emailed = false;
+    const newlyShipped = !o.shipped_at && !!after.shipped_at;
+    const newTracking = !!after.tracking && after.tracking !== o.tracking;
+    if (after.shipped_at && after.tracking && (newlyShipped || newTracking)) emailed = await shippedEmail(env, after);
+    return json({ ok: true, emailed });
+  }
+  return json({ error: 'not_found' }, 404);
+}

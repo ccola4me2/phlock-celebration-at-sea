@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shop | Parrothead Day Cruise Admin</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="/assets/img/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+<div class="a-bar">
+  <a class="a-brand" href="/admin">Parrothead Admin <span>· PHC</span></a>
+  <nav class="a-nav">
+    <a href="/admin">Dashboard</a>
+    <a href="/admin/leads">Leads</a>
+    <a href="/admin/cabins">Cabins</a>
+    <a href="/admin/lounge">Dive Bar</a>
+    <a href="/admin/shop">Shop</a>
+    <a href="/admin/links">Link Builder</a>
+    <a href="/admin/reports">Reports</a>
+    <a href="/" target="_blank" rel="noopener">View Site ↗</a>
+  </nav>
+  <div class="a-who" id="aWho"></div>
+</div>
+
+<div class="a-wrap">
+  <h1 class="a-h1">Drifters Shop</h1>
+  <p class="a-lede">Items guests can order in the Dive Bar and what to make. Right now it runs as pre-orders: guests reserve, nothing is charged, and you tick "Paid" when you have collected the money.</p>
+
+  <div class="a-card" style="margin-bottom:1.3rem;">
+    <h2 style="margin:0 0 0.4rem;font-size:1.1rem;">Stripe</h2>
+    <p class="a-hint" id="stripeLine">Checking...</p>
+  </div>
+
+  <div class="a-card" style="margin-bottom:1.3rem;">
+    <h2 style="margin:0 0 0.6rem;font-size:1.1rem;">Shop settings</h2>
+    <div class="a-grid a-grid-2">
+      <label class="a-field"><span>Shop is open to guests</span><span style="display:inline-flex;align-items:center;gap:0.5em;padding-top:0.5em;"><input type="checkbox" id="sOpen"> Open (guests can order). Unchecked, guests see "opens soon" and you can still preview.</span></label>
+      <label class="a-field"><span>How guests order</span><select class="a-input" id="sMode"><option value="preorder">Pre-orders: reserve now, pay later (no Stripe)</option><option value="pay">Pay by card with Stripe (needs the Stripe keys)</option></select></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>How and when they pay (pre-orders). Shown on the page and in the confirmation email. Leave empty for "We will email you how to pay before the cruise."</span><input class="a-input" id="sPaynote" maxlength="300" placeholder="e.g. Pay Lori at registration by cash or Venmo."></label>
+      <label class="a-field"><span>Order by date (shown to guests, optional)</span><input class="a-input" id="sOrderby" placeholder="e.g. March 1, 2027"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Shipping and handling prices, added to the listed pick-up price: one line per size, "up to N items | price". When these lines are empty, or an order is bigger than the last line, a pre-order that asks for shipping is saved with the shipping left to quote: you enter the amount on the order below and the guest is emailed the new total.</span><textarea class="a-input" id="sShipping" rows="4" placeholder="4 | 5.00&#10;10 | 8.00"></textarea></label>
+    </div>
+    <div style="margin-top:0.8rem;"><button class="a-btn" id="saveSettings" type="button">Save settings</button> <span class="a-msg" id="settingsMsg" hidden></span></div>
+  </div>
+
+  <div class="a-grid a-grid-2" style="margin-bottom:1.3rem;">
+    <div class="a-card"><div class="a-hint">Paid, and still to collect</div><div id="liveTotal" style="font-size:1.8rem;font-weight:700;">$0.00</div><div class="a-hint" id="liveSub"></div></div>
+    <div class="a-card"><div class="a-hint">To make (paid and reserved)</div><div id="toMake" style="font-size:1rem;line-height:1.7;">Nothing yet</div><div class="a-hint" id="testSub"></div></div>
+  </div>
+
+  <div class="a-card" style="margin-bottom:1.3rem;overflow-x:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:0.6rem;">
+      <h2 style="margin:0;font-size:1.1rem;">Items</h2>
+      <span><a class="a-btn a-btn-ghost" href="/drifters/shop" target="_blank" rel="noopener">Preview the shop ↗</a> <button class="a-btn" id="newItem" type="button">+ New item</button></span>
+    </div>
+    <table class="a-table"><thead><tr><th>Order</th><th>Item</th><th class="num">Price</th><th class="num">To charity</th><th>Shown</th><th></th></tr></thead><tbody id="tbItems"></tbody></table>
+    <p class="a-hint" id="emptyItems" hidden style="padding:1rem;">No items yet.</p>
+  </div>
+
+  <div class="a-card" style="overflow-x:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:0.6rem;">
+      <h2 style="margin:0;font-size:1.1rem;">Orders</h2>
+      <a class="a-btn a-btn-ghost" href="/api/admin/shop?format=csv" download>Download CSV</a>
+    </div>
+    <p class="a-hint">Pick-up orders: tick "Handed out" at registration. Shipped orders: tick "Shipped" and add the tracking number; the guest gets an email once the order is both shipped and has a tracking number.</p>
+    <table class="a-table"><thead><tr><th>Date</th><th>Res #</th><th>Name</th><th>Order</th><th>Delivery</th><th class="num">Total</th><th>Status</th><th>Hand over</th></tr></thead><tbody id="tbOrders"></tbody></table>
+    <p class="a-hint" id="emptyOrders" hidden style="padding:1rem;">No orders yet.</p>
+  </div>
+</div>
+
+<div id="itemModal" style="display:none;position:fixed;inset:0;z-index:100;background:rgba(6,15,28,0.6);align-items:flex-start;justify-content:center;overflow-y:auto;padding:2rem 1rem;">
+  <div class="a-card" style="width:100%;max-width:560px;">
+    <h2 id="itemTitle" style="margin-top:0;">New item</h2>
+    <input type="hidden" id="iId">
+    <div class="a-grid a-grid-2">
+      <label class="a-field" style="grid-column:1/-1;"><span>Name</span><input class="a-input" id="iName" placeholder="e.g. Koozie, Parrothead Drifters logo"></label>
+      <label class="a-field"><span>Price ($)</span><input class="a-input" id="iPrice" inputmode="decimal" placeholder="6.75"></label>
+      <label class="a-field"><span>To charity per item ($)</span><input class="a-input" id="iCharity" inputmode="decimal" placeholder="1.00"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Picture: a site image like /assets/img/shop/koozie.jpg, or a full https link</span><input class="a-input" id="iImage"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Choices, such as sizes (optional). Separate with commas. Guests pick a quantity of each, and the tally shows each one. <a href="#" id="fillSizes">Fill in men's and women's S to 3XL</a></span><input class="a-input" id="iOptions" placeholder="Men's S, Men's M, Women's S"></label>
+      <label class="a-field"><span>Handmade by (optional)</span><input class="a-input" id="iMaker" placeholder="Ron &amp; Lori Judd"></label>
+      <label class="a-field"><span>Order (lower shows first)</span><input class="a-input" id="iSort" type="number" value="0"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>A line about it (optional)</span><input class="a-input" id="iBlurb" maxlength="300"></label>
+      <label class="a-field"><span>Shown to guests</span><span style="display:inline-flex;align-items:center;gap:0.5em;padding-top:0.5em;"><input type="checkbox" id="iActive" checked> Yes</span></label>
+    </div>
+    <div style="margin-top:1rem;display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;">
+      <button class="a-btn" id="itemSave" type="button">Save</button>
+      <button class="a-btn a-btn-ghost" id="itemCancel" type="button">Cancel</button>
+      <span class="a-msg err" id="itemErr" hidden></span>
+      <button class="a-btn a-btn-ghost" id="itemDelete" type="button" style="margin-left:auto;color:var(--a-red);border-color:var(--a-red);display:none;">Delete</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/admin.js"></script>
+<script>
+(async function () {
+  var user = await window.PHCAdmin;
+  if (!user) return;
+  var $ = function (id) { return document.getElementById(id); };
+  var data = { items: [], orders: [], settings: {} };
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function money(c) { c = Math.round(Number(c) || 0); return '$' + Math.floor(Math.abs(c) / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + String(Math.abs(c) % 100).padStart(2, '0'); }
+  function dollars(c) { return ((Number(c) || 0) / 100).toFixed(2); }
+  async function post(path, body) {
+    var r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await r.json().catch(function () { return {}; });
+    return { ok: r.ok, d: d };
+  }
+
+  async function load() {
+    var res = await fetch('/api/admin/shop');
+    var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) { $('stripeLine').textContent = 'Could not load the shop.'; return; }
+    data = d;
+    var s = d.stripe || {};
+    $('stripeLine').textContent = !s.configured ? 'Not connected yet. Guests can look at the shop but cannot pay until the Stripe secret key is added in the Cloudflare dashboard.'
+      : (s.mode === 'live' ? 'Connected in LIVE mode: real money.' : 'Connected in TEST mode: no real money moves. Use card 4242 4242 4242 4242.') + (s.webhook ? ' Payment notices are on.' : ' Payment notices are NOT set up: orders will stay "waiting" until the webhook secret is added.');
+    $('sOpen').checked = !!d.settings.open;
+    $('sOrderby').value = d.settings.orderby || '';
+    $('sShipping').value = d.settings.shipping || '';
+    $('sMode').value = d.settings.mode || 'preorder';
+    $('sPaynote').value = d.settings.paynote || '';
+    var t = d.totals || {};
+    $('liveTotal').textContent = money(t.live_cents);
+    $('liveSub').textContent = (t.live_orders || 0) + ' paid order' + (t.live_orders === 1 ? '' : 's') + ', ' + (t.reserved_orders || 0) + ' reserved (' + money(t.reserved_cents) + ' still to collect)';
+    $('toMake').innerHTML = (d.to_make || []).length ? d.to_make.map(function (x) { return '<b>' + x.qty + '</b> x ' + esc(x.name); }).join('<br>') : 'Nothing yet';
+    $('testSub').textContent = t.test_orders ? t.test_orders + ' test order' + (t.test_orders === 1 ? '' : 's') + ' not counted' : '';
+    renderItems();
+    renderOrders();
+  }
+
+  function renderItems() {
+    var rows = data.items || [];
+    $('emptyItems').hidden = rows.length > 0;
+    $('tbItems').innerHTML = rows.map(function (it) {
+      return '<tr><td>' + it.sort_order + '</td><td><strong>' + esc(it.name) + '</strong>' + (it.maker ? '<br><span style="color:var(--a-soft);font-size:0.8rem;">by ' + esc(it.maker) + '</span>' : '') + (it.options ? '<br><span style="color:var(--a-soft);font-size:0.8rem;">' + it.options.split(',').length + ' choices</span>' : '') + '</td><td class="num"><input class="a-input" data-price="' + it.id + '" value="' + dollars(it.price_cents) + '" inputmode="decimal" style="width:84px;text-align:right;" aria-label="Price of ' + esc(it.name) + '"></td><td class="num">' + money(it.charity_cents) + '</td><td>' + (it.active ? 'Yes' : '<span style="color:var(--a-soft);">Hidden</span>') + '</td><td><button class="a-btn a-btn-ghost" data-edit="' + it.id + '" style="padding:0.35em 0.7em;">Edit</button></td></tr>';
+    }).join('');
+    document.querySelectorAll('[data-price]').forEach(function (i) {
+      i.onchange = async function () {
+        var r = await post('/api/admin/shop/item', { id: i.getAttribute('data-price'), price: i.value });
+        if (!r.ok) alert((r.d.error && /\s/.test(r.d.error)) ? r.d.error : 'Could not save that price.');
+        load();
+      };
+    });
+    document.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { openItem((data.items || []).filter(function (x) { return x.id === b.getAttribute('data-edit'); })[0]); }; });
+  }
+
+  function renderOrders() {
+    var rows = data.orders || [];
+    $('emptyOrders').hidden = rows.length > 0;
+    $('tbOrders').innerHTML = rows.map(function (o) {
+      var test = o.mode === 'test';
+      var pre = o.mode === 'preorder';
+      var status = o.status === 'canceled' ? '<span style="color:var(--a-soft);">Canceled</span>' : o.status === 'reserved' ? '<span style="color:#8a6d1f;font-weight:700;">Reserved, owes ' + money(o.total_cents) + (o.delivery === 'ship' && !o.shipping_cents ? ' plus shipping' : '') + '</span>' : o.status === 'paid' && pre ? '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>' : o.status === 'paid' ? (test ? '<span style="color:#8a6d1f;font-weight:700;">Test paid</span>' : '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>') : '<span style="color:var(--a-soft);">Waiting</span>';
+      var lines = (o.lines || []).map(function (l) { return l.qty + ' x ' + esc(l.name); }).join('<br>');
+      var deliver = o.delivery === 'ship' ? 'Ship' + (o.address && o.address.length ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + o.address.map(esc).join('<br>') + '</span>' : '') : 'Pick up on the ship';
+      var act = '';
+      if (pre && o.status === 'canceled') act = '<button class="a-btn a-btn-ghost" data-uncancel="' + o.id + '" style="padding:0.3em 0.7em;">Restore</button>';
+      else if (o.status === 'paid' || (pre && o.status === 'reserved')) {
+        if (pre) act = '<label style="white-space:nowrap;"><input type="checkbox" data-paid="' + o.id + '"' + (o.status === 'paid' ? ' checked' : '') + '> Paid</label><br>';
+        if (pre && o.delivery === 'ship' && o.status === 'reserved') act += '<label style="white-space:nowrap;font-size:0.85rem;">Shipping $ <input class="a-input" data-shipamt="' + o.id + '" value="' + dollars(o.shipping_cents) + '" inputmode="decimal" style="width:80px;"></label><br>';
+        if (o.delivery === 'ship') act += '<label style="white-space:nowrap;"><input type="checkbox" data-ship="' + o.id + '"' + (o.shipped_at ? ' checked' : '') + '> Shipped</label><br><input class="a-input" data-track="' + o.id + '" value="' + esc(o.tracking || '') + '" placeholder="Tracking number" style="margin-top:0.3rem;min-width:160px;">';
+        else act += '<label style="white-space:nowrap;"><input type="checkbox" data-hand="' + o.id + '"' + (o.handed_out_at ? ' checked' : '') + '> Handed out</label>';
+        if (pre) act += '<br><button class="a-btn a-btn-ghost" data-cancelorder="' + o.id + '" style="padding:0.3em 0.7em;margin-top:0.3rem;">Cancel</button>';
+      }
+      return '<tr><td style="white-space:nowrap;">' + new Date(o.created_at).toLocaleDateString() + '</td><td>' + esc(o.res_number) + '</td><td>' + esc(o.name) + (o.note ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + esc(o.note) + '</span>' : '') + '</td><td>' + lines + '</td><td>' + deliver + '</td><td class="num">' + money(o.paid_cents != null ? o.paid_cents : o.total_cents) + '</td><td>' + status + '</td><td>' + act + '</td></tr>';
+    }).join('');
+    document.querySelectorAll('[data-shipamt]').forEach(function (i) { i.onchange = async function () { var r = await post('/api/admin/shop/order', { id: i.getAttribute('data-shipamt'), shipping: i.value }); if (!r.ok) alert(r.d.error || 'Could not save the shipping.'); load(); }; });
+    document.querySelectorAll('[data-paid]').forEach(function (c) { c.onchange = async function () { await post('/api/admin/shop/order', { id: c.getAttribute('data-paid'), paid: c.checked }); load(); }; });
+    document.querySelectorAll('[data-cancelorder]').forEach(function (b) { b.onclick = async function () { if (!confirm('Cancel this order? The guest is not emailed.')) return; await post('/api/admin/shop/order', { id: b.getAttribute('data-cancelorder'), canceled: true }); load(); }; });
+    document.querySelectorAll('[data-uncancel]').forEach(function (b) { b.onclick = async function () { await post('/api/admin/shop/order', { id: b.getAttribute('data-uncancel'), canceled: false }); load(); }; });
+    document.querySelectorAll('[data-hand]').forEach(function (c) { c.onchange = async function () { await post('/api/admin/shop/order', { id: c.getAttribute('data-hand'), handed_out: c.checked }); load(); }; });
+    document.querySelectorAll('[data-ship]').forEach(function (c) { c.onchange = async function () { await post('/api/admin/shop/order', { id: c.getAttribute('data-ship'), shipped: c.checked }); load(); }; });
+    document.querySelectorAll('[data-track]').forEach(function (i) {
+      i.onchange = async function () {
+        var id = i.getAttribute('data-track');
+        var r = await post('/api/admin/shop/order', { id: id, tracking: i.value });
+        if (r.ok && r.d.emailed) alert('Saved. The guest was emailed the tracking number.');
+        else if (r.ok && i.value) alert('Saved. The guest gets the tracking email as soon as the order is also ticked Shipped.');
+        load();
+      };
+    });
+  }
+
+  $('saveSettings').onclick = async function () {
+    var r = await post('/api/admin/shop/settings', { open: $('sOpen').checked, orderby: $('sOrderby').value, shipping: $('sShipping').value, mode: $('sMode').value, paynote: $('sPaynote').value });
+    var m = $('settingsMsg'); m.hidden = false; m.className = 'a-msg ' + (r.ok ? 'ok' : 'err'); m.textContent = r.ok ? 'Saved ✓' : 'Could not save.';
+    if (r.ok) load();
+  };
+
+  function openItem(it) {
+    it = it || {};
+    $('itemTitle').textContent = it.id ? 'Edit item' : 'New item';
+    $('iId').value = it.id || '';
+    $('iName').value = it.name || ''; $('iPrice').value = it.price_cents != null ? dollars(it.price_cents) : '';
+    $('iCharity').value = it.charity_cents != null ? dollars(it.charity_cents) : '1.00';
+    $('iOptions').value = it.options || '';
+    $('iImage').value = it.image_url || ''; $('iMaker').value = it.maker || ''; $('iSort').value = it.sort_order || 0; $('iBlurb').value = it.blurb || '';
+    $('iActive').checked = it.id ? !!it.active : true;
+    $('itemDelete').style.display = it.id ? 'inline-block' : 'none';
+    $('itemErr').hidden = true;
+    $('itemModal').style.display = 'flex';
+  }
+  $('fillSizes').onclick = function (e) { e.preventDefault(); var s = ['S', 'M', 'L', 'XL', '2XL', '3XL']; $('iOptions').value = s.map(function (x) { return "Men's " + x; }).concat(s.map(function (x) { return "Women's " + x; })).join(', '); };
+  $('newItem').onclick = function () { openItem(null); };
+  $('itemCancel').onclick = function () { $('itemModal').style.display = 'none'; };
+  $('itemModal').addEventListener('click', function (e) { if (e.target === $('itemModal')) $('itemModal').style.display = 'none'; });
+  $('itemSave').onclick = async function () {
+    var r = await post('/api/admin/shop/item', { id: $('iId').value || undefined, name: $('iName').value, price: $('iPrice').value, charity: $('iCharity').value, image_url: $('iImage').value, options: $('iOptions').value, maker: $('iMaker').value, sort_order: $('iSort').value, blurb: $('iBlurb').value, active: $('iActive').checked });
+    if (r.ok) { $('itemModal').style.display = 'none'; load(); return; }
+    var e = $('itemErr'); e.hidden = false; e.textContent = (r.d.error && /\s/.test(r.d.error)) ? r.d.error : 'Could not save.';
+  };
+  $('itemDelete').onclick = async function () {
+    if (!confirm('Delete this item? Past orders keep their own record of it. To just hide it, untick "Shown to guests" instead.')) return;
+    var r = await post('/api/admin/shop/item/delete', { id: $('iId').value });
+    if (r.ok) { $('itemModal').style.display = 'none'; load(); }
+  };
+
+  load();
+})();
+</script>
+</body>
+</html>

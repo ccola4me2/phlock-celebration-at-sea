@@ -29,6 +29,7 @@ import { handleUnsubscribe, handleDripAdmin, runDrip } from './drip.js';
 import { handleConfirmationRead, handleConfirmationApply, handleCabinFile, handleCabinFileDelete } from './cabinpay.js';
 import { handleShortLink, handleLinksApi } from './links.js';
 import { handleLounge, handleLoungeAdmin } from './lounge.js';
+import { handleShopAdmin } from './shop.js';
 import { ensureSchema, insertVisit } from './db.js';
 import { parseCookies } from './util.js';
 
@@ -97,6 +98,9 @@ export default {
 
     // The Drifters Lounge (private page for booked guests).
     if (path === '/drifters' || path.startsWith('/drifters/')) return handleLounge(request, env, url);
+
+    // The Drifters Shop admin.
+    if (path === '/api/admin/shop' || path.startsWith('/api/admin/shop/')) return handleShopAdmin(request, env, url);
 
     // ---- Auth + admin API ----
     if (path === '/api/auth/login' && request.method === 'POST') return handleLogin(request, env);
