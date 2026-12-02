@@ -147,6 +147,9 @@ export async function handleConfirmationApply(request, env, url) {
     const [num, val] = pair.split(':').map((x) => (x || '').trim());
     if (num && (val === 'Current' || val === 'New')) drifters[num] = val;
   }
+  // {"7326":"Paid the deposit by phone"}: a note for each cabin, added under whatever notes the cabin already has.
+  let notes = {};
+  try { const n = JSON.parse(url.searchParams.get('notes') || '{}'); if (n && typeof n === 'object') notes = n; } catch { notes = {}; }
   const doing = plan.filter((p) => want.has(String(p.cabin_number)) && p.cabin_id && p.state !== 'cancelled' && p.state !== 'not_found');
   if (!doing.length) return json({ error: 'None of the chosen cabins can be updated.' }, 400);
   // Keep the PDF first, so a cabin never says "paid" with no document behind it when storage is on.
@@ -167,6 +170,12 @@ export async function handleConfirmationApply(request, env, url) {
     const fields = { total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, paid_as_of: today(), paid_full: 0, res_number: p.res.next };
     if (p.email.action === 'fill') fields.email = p.email.next;
     if (drifters[String(p.cabin_number)]) fields.drifter = drifters[String(p.cabin_number)];
+    const note = clip(notes[String(p.cabin_number)], 500);
+    if (note) {
+      const cab = cabins.find((c) => c.id === p.cabin_id);
+      const have = String((cab && cab.notes) || '').trim();
+      fields.notes = clip(have ? `${have}\n${note}` : note, 2000);
+    }
     await updateCabin(env.DB, p.cabin_id, fields);
     if (key) await insertCabinFile(env.DB, { id: crypto.randomUUID(), cabin_id: p.cabin_id, booking_id: String(read.bookingId), r2_key: key, filename, size: got.buf.byteLength, uploaded_by: admin.email, uploaded_at: now, total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, due_cents: p.next.due_cents });
     applied.push(String(p.cabin_number));

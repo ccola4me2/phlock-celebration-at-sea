@@ -282,6 +282,7 @@
   function upClose() { $('upModal').style.display = 'none'; if (upApplied) { upApplied = false; load(); } }
   function change(oldV, newV) { if (oldV === newV) return 'no change'; return (oldV == null ? 'none' : money(oldV)) + ' &rarr; ' + (newV == null ? 'unknown' : money(newV)); }
   function textChange(oldV, newV, none) { if (!newV) return none; if (oldV === newV) return esc(newV) + ' (already there)'; return (oldV ? esc(oldV) : 'none') + ' &rarr; <b>' + esc(newV) + '</b>'; }
+  function noteOf(it, ri) { return it.note[ri] || ''; }
   function drifterOf(it, ri) { return it.drifter[ri] != null ? it.drifter[ri] : ((it.read.rooms[ri].current || {}).drifter || ''); }
   function renderUp() {
     $('upList').innerHTML = upItems.map(function (it, idx) {
@@ -301,11 +302,13 @@
           '<td><b>Cabin ' + esc(r.cabin_number) + '</b><br><span class="pay-sub">' + esc(r.category || '') + '</span></td>' +
           '<td>' + (r.cabin_id ? '<span class="ok">' + esc(r.cabin_name || '(no name)') + '</span>' : '<span class="no">Not on our list</span>') + '<br><span class="pay-sub">In the PDF: ' + esc((r.guests || []).join(', ')) + '</span></td>' +
           '<td><label class="pay-sub" style="display:block;margin-bottom:.35em;">Drifter: <select class="a-input" data-updr="' + idx + ':' + ri + '" style="padding:.2em .4em;font-size:.82rem;width:auto;"' + (can ? '' : ' disabled') + '><option value="">Choose...</option><option value="Current"' + (drifterOf(it, ri) === 'Current' ? ' selected' : '') + '>Current Drifter</option><option value="New"' + (drifterOf(it, ri) === 'New' ? ' selected' : '') + '>New Drifter</option></select></label>Reservation #: ' + textChange(r.res.current, r.res.next, 'none') + '<br>Email: ' + (r.email.action === 'keep' ? esc(r.email.current) + ' (kept, not replaced)' : textChange(r.email.current, r.email.next, 'none found')) + '<br>Total: ' + change(cur.total_cents, r.next.total_cents) + '<br>Paid: ' + change(cur.paid_cents, r.next.paid_cents) + '<br><b>Balance ' + (r.next.due_cents == null ? 'unknown' : money(r.next.due_cents)) + '</b></td></tr>';
+        if (can) h += '<tr><td></td><td colspan="3"><textarea class="a-input" data-upnote="' + idx + ':' + ri + '" rows="2" maxlength="500" placeholder="Notes for this cabin (optional). Added to the cabin\'s notes." style="width:100%;font-size:.84rem;">' + esc(noteOf(it, ri)) + '</textarea></td></tr>';
         (r.warn || []).forEach(function (w) { h += '<tr><td></td><td colspan="3"><div class="up-warn">' + esc(w) + '</div></td></tr>'; });
       });
       return h + '</table></div>';
     }).join('');
     document.querySelectorAll('[data-uprm]').forEach(function (b) { b.onclick = function () { upItems.splice(+b.getAttribute('data-uprm'), 1); renderUp(); updApply(); }; });
+    document.querySelectorAll('[data-upnote]').forEach(function (t) { t.oninput = function () { var p = t.getAttribute('data-upnote').split(':'); upItems[+p[0]].note[+p[1]] = t.value; }; });
     document.querySelectorAll('[data-updr]').forEach(function (s) { s.onchange = function () { var p = s.getAttribute('data-updr').split(':'); upItems[+p[0]].drifter[+p[1]] = s.value; updApply(); }; });
     document.querySelectorAll('[data-uppick]').forEach(function (c) { c.onchange = function () { var p = c.getAttribute('data-uppick').split(':'); upItems[+p[0]].picked[+p[1]] = c.checked; updApply(); }; });
   }
@@ -320,7 +323,7 @@
     for (var i = 0; i < list.length; i++) {
       var f = list[i];
       if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') continue;
-      var it = { file: f, reading: true, picked: [], drifter: [] };
+      var it = { file: f, reading: true, picked: [], drifter: [], note: [] };
       upItems.push(it); renderUp();
       try {
         var res = await fetch('/api/admin/cabins/confirmation/read', { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: f });
@@ -344,7 +347,7 @@
       var it = upItems[i]; if (!it.read) continue;
       var rooms = it.read.rooms.filter(function (r, ri) { return it.picked[ri]; }).map(function (r) { return r.cabin_number; });
       if (!rooms.length) continue;
-      var res = await fetch('/api/admin/cabins/confirmation/apply?rooms=' + encodeURIComponent(rooms.join(',')) + '&drifters=' + encodeURIComponent(it.read.rooms.map(function (r, ri) { return it.picked[ri] && drifterOf(it, ri) ? r.cabin_number + ':' + drifterOf(it, ri) : ''; }).filter(Boolean).join(',')) + '&name=' + encodeURIComponent(it.file.name), { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: it.file });
+      var res = await fetch('/api/admin/cabins/confirmation/apply?rooms=' + encodeURIComponent(rooms.join(',')) + '&notes=' + encodeURIComponent(JSON.stringify(it.read.rooms.reduce(function (o, r, ri) { if (it.picked[ri] && noteOf(it, ri).trim()) o[r.cabin_number] = noteOf(it, ri).trim(); return o; }, {}))) + '&drifters=' + encodeURIComponent(it.read.rooms.map(function (r, ri) { return it.picked[ri] && drifterOf(it, ri) ? r.cabin_number + ':' + drifterOf(it, ri) : ''; }).filter(Boolean).join(',')) + '&name=' + encodeURIComponent(it.file.name), { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: it.file });
       var d = await res.json().catch(function () { return {}; });
       if (res.ok) { done += (d.applied || []).length; if (!d.stored) kept = false; it.picked = it.picked.map(function () { return false; }); it.applied = true; }
       else fail.push(it.file.name + ': ' + (d.error || 'failed'));
