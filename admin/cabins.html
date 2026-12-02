@@ -68,6 +68,9 @@
       <label class="a-field" style="margin:0;"><span>Payment</span>
         <select class="a-input" id="fPay" style="min-width:150px;"><option value="">All</option><option value="full">Paid in full</option><option value="bal">Balance due</option><option value="none">No amount entered</option></select>
       </label>
+      <label class="a-field" style="margin:0;"><span>Shop pickup</span>
+        <select class="a-input" id="fShop" style="min-width:190px;"><option value="">All cabins</option></select>
+      </label>
       <label class="a-field" style="margin:0;flex:1;min-width:160px;"><span>Search name / res # / cabin #</span>
         <input class="a-input" id="fSearch" type="search" placeholder="Search&hellip;">
       </label>
@@ -276,6 +279,7 @@
     $('payChips').innerHTML = h;
   }
   $('fPay').addEventListener('change', function () { applyFilters(); });
+  $('fShop').addEventListener('change', function () { applyFilters(); });
 
   // ---- Upload confirmations ----
   var upItems = [], upApplied = false;
@@ -485,7 +489,20 @@
       if (ind) ind.textContent = th.getAttribute('data-sort') === sortState.key ? (sortState.dir === 1 ? ' ▲' : ' ▼') : '';
     });
   }
+  // Shop pickup filter: which cabins have a Drifters Shop order to pick up on the ship, and which have been handed over.
+  function shopState(c) {
+    var p = c.shop_pickup;
+    if (!p) return 'none';
+    return p.handed >= p.orders ? 'done' : 'wait';
+  }
+  function fillShopFilter() {
+    var sel = $('fShop'), cur = sel.value, n = { wait: 0, done: 0 };
+    allCabins.forEach(function (c) { var s = shopState(c); if (n[s] !== undefined) n[s]++; });
+    var html = '<option value="">All cabins</option><option value="wait">Waiting for pickup (' + n.wait + ')</option><option value="done">Picked up (' + n.done + ')</option><option value="any">Any shop pickup order (' + (n.wait + n.done) + ')</option><option value="none">No shop pickup order</option>';
+    if (sel.getAttribute('data-n') !== n.wait + '/' + n.done) { sel.innerHTML = html; sel.setAttribute('data-n', n.wait + '/' + n.done); sel.value = cur; }
+  }
   function applyFilters() {
+    fillShopFilter();
     renderChips();
     var d = $('fDrifter').value, t = $('fType').value, av = availView, q = $('fSearch').value.trim().toLowerCase();
     render(sortList(allCabins.filter(function (c) {
@@ -498,6 +515,12 @@
         var want = ev.slice(0, ev.indexOf(':')) === 'in', pid = ev.slice(ev.indexOf(':') + 1);
         if (c.status === 'available') return false;
         if (!!(c.signups && c.signups[pid]) !== want) return false;
+      }
+      var sf = $('fShop').value;
+      if (sf) {
+        if (c.status === 'available') return false;
+        var ss = shopState(c);
+        if (sf === 'any' ? ss === 'none' : ss !== sf) return false;
       }
       var pf = $('fPay').value;
       if (pf) { if (c.status === 'available') return false; if (payInfo(c).state !== pf) return false; }
