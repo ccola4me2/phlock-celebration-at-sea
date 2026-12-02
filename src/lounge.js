@@ -221,7 +221,12 @@ const CSS = `
   .shop-card .sizes-cols { display:grid; gap:.2rem 1.1rem; }
   .shop-card .sizes-sub { display:block; font-weight:700; font-size:.85rem; color:#1a3d6d; margin:0 0 .3rem; }
   .shop-card .sz { display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.85rem; font-weight:600; margin:0; }
-  .shop-card .sz select { width:56px; padding:.3rem; }
+  .step { display:inline-flex; align-items:center; border:1px solid #cdbf93; border-radius:8px; overflow:hidden; background:#fff; }
+  .step .stp { width:34px; height:34px; border:0; background:#fbf6e6; color:#1a3d6d; font-size:1.15rem; font-weight:700; line-height:1; cursor:pointer; padding:0; }
+  .step .stp:hover { background:#f3e8c4; }
+  .step .stp:focus-visible { outline:2px solid var(--gold); outline-offset:-2px; }
+  .step .sq { width:34px; height:34px; box-sizing:border-box; border:0; padding:0; text-align:center; font:inherit; font-weight:700; color:#8a6d1f; background:#fff; }
+  .step .sq.on { color:#081627; background:#fffbea; }
   .shop-card .qtyrow { display:flex; align-items:center; justify-content:space-between; margin-top:auto; padding-top:.7rem; border-top:1px solid #eee; }
   .shop-card .qtyrow label { font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; color:#8a6d1f; font-weight:700; }
   .shop-card select { width:72px; padding:.5rem; text-align:center; border:1px solid #cdbf93; border-radius:8px; font:inherit; background:#fff; }
@@ -1224,11 +1229,16 @@ export async function handleLounge(request, env, url) {
 }
 
 // ---- the Drifters Shop ----
+// A quantity box that is a minus button, the number and a plus button (no drop-down). The number is what the shop reads.
+function stepper(id, key, name, cents, label) {
+  return `<span class="step"><button type="button" class="stp" data-d="-1" aria-label="One fewer ${esc(label)}">&minus;</button><input class="sq" id="${id}" type="text" inputmode="numeric" value="0" readonly aria-label="${esc(label)} quantity" data-key="${esc(key)}" data-n="${esc(name)}" data-p="${cents}"><button type="button" class="stp" data-d="1" aria-label="One more ${esc(label)}">+</button></span>`;
+}
+
 // An item with choices as a grid of quantity boxes. "Men's S" and "Women's S" style choices are laid out as two columns
 // (Men's, Women's) with short labels; anything else is one plain grid.
 function sizeGrid(it) {
   const opts = optionList(it.options);
-  const sel = (o, i, label) => `<label class="sz" for="q-${esc(it.id)}-${i}"><span>${esc(label)}</span><select class="sq" id="q-${esc(it.id)}-${i}" data-key="${esc(it.id)}|${esc(o)}" data-n="${esc(it.name)} (${esc(o)})" data-p="${it.price_cents}">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}">${n}</option>`).join('')}</select></label>`;
+  const sel = (o, i, label) => `<div class="sz"><span>${esc(label)}</span>${stepper(`q-${esc(it.id)}-${i}`, `${it.id}|${o}`, `${it.name} (${o})`, it.price_cents, `${it.name} ${o}`)}</div>`;
   const groups = [];
   opts.forEach((o, i) => {
     const sp = o.indexOf(' ');
@@ -1278,7 +1288,7 @@ function shopPage(whoName, pass, c) {
       ${it.blurb ? `<span class="bl">${esc(it.blurb)}</span>` : ''}
       ${live ? (optionList(it.options).length
         ? sizeGrid(it)
-        : `<div class="qtyrow"><label for="q-${esc(it.id)}">Qty</label><select class="sq" id="q-${esc(it.id)}" data-key="${esc(it.id)}" data-n="${esc(it.name)}" data-p="${it.price_cents}">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}">${n}</option>`).join('')}</select></div>`) : ''}
+        : `<div class="qtyrow"><label for="q-${esc(it.id)}">Qty</label>${stepper(`q-${esc(it.id)}`, it.id, it.name, it.price_cents, it.name)}</div>`) : ''}
     </div></div>`).join('')
     : '<p style="text-align:center;grid-column:1/-1;">Items are on the way. Check back soon.</p>';
   const shipOk = tiers.length > 0;
@@ -1340,7 +1350,8 @@ if(!PRE&&d==='ship'&&s.n&&ship===null){m.textContent='That is more items than ou
 var tt=taxFor(d,s.cents,ship||0).c;
 $('payBtn').textContent=PRE?(s.n?'Reserve my order ('+money(s.cents+(ship||0)+tt)+(d==='ship'&&ship===null?' plus shipping':'')+')':'Reserve my order'):(s.n&&ship!==null?'Pay '+money(s.cents+(ship||0))+' with card':'Pay with card');
 $('payBtn').disabled=busy||!s.n||(!PRE&&ship===null);}
-document.querySelectorAll('.sq,input[name=dlv]').forEach(function(e){e.addEventListener('change',render);});
+document.querySelectorAll('.sq,input[name=dlv]').forEach(function(e){e.addEventListener('change',function(){if(e.classList.contains('sq'))e.classList.toggle('on',(parseInt(e.value,10)||0)>0);render();});});
+document.querySelectorAll('.stp').forEach(function(b){b.addEventListener('click',function(){var i=b.parentNode.querySelector('.sq'),v=(parseInt(i.value,10)||0)+parseInt(b.getAttribute('data-d'),10);i.value=Math.max(0,Math.min(10,v));i.dispatchEvent(new Event('change'));});});
 if($('aState'))$('aState').addEventListener('input',render);
 $('payBtn').onclick=function(){if(busy)return;var s=state();if(!s.n)return;
 var body={items:s.q,delivery:dlv(),note:$('cartNote').value,s:PASS};
