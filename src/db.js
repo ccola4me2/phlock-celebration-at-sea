@@ -321,6 +321,9 @@ export async function ensureSchema(db) {
     'ALTER TABLE lounge_pirates ADD COLUMN parts TEXT',
     // A shop item can come in choices (sizes): a comma separated list, one quantity per choice.
     'ALTER TABLE shop_items ADD COLUMN options TEXT',
+    // A post can carry a button that links to a Dive Bar page (for example the shop).
+    'ALTER TABLE lounge_posts ADD COLUMN link_label TEXT',
+    'ALTER TABLE lounge_posts ADD COLUMN link_url TEXT',
     // Sales tax added to a shop order, in cents (worked out on the server from the rates set in Admin).
     'ALTER TABLE shop_orders ADD COLUMN tax_cents INTEGER NOT NULL DEFAULT 0',
   ];
@@ -812,7 +815,7 @@ export function bumpShortLink(db, code, ts) {
 
 // ---- Drifters Lounge content (one generic CRUD over four small tables) ----
 export const LOUNGE_TYPES = {
-  posts: { table: 'lounge_posts', cols: ['title', 'body', 'post_date', 'published', 'image_url', 'signup_label', 'signup_options', 'signup_release', 'signup_min', 'image_alt', 'signup_mode'], order: 'post_date DESC, created_at DESC' },
+  posts: { table: 'lounge_posts', cols: ['title', 'body', 'post_date', 'published', 'image_url', 'signup_label', 'signup_options', 'signup_release', 'signup_min', 'image_alt', 'signup_mode', 'link_label', 'link_url'], order: 'post_date DESC, created_at DESC' },
   events: { table: 'lounge_events', cols: ['day', 'start_time', 'title', 'detail', 'day_label', 'link_label', 'link_url'], order: 'day ASC, start_time ASC, created_at ASC' },
   dates: { table: 'lounge_dates', cols: ['due_date', 'title', 'detail'], order: 'due_date ASC, created_at ASC' },
   links: { table: 'lounge_links', cols: ['title', 'note', 'url', 'sort_order'], order: 'sort_order ASC, created_at ASC' },

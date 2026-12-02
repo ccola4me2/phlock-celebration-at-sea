@@ -610,7 +610,7 @@ function loungePage(who, settings, posts, events, dates, links, pass, extra) {
     : `<div class="lg-pinned"><span class="tag">Welcome</span><h3>You're in.</h3><p>News, the schedule and every deadline for our sailing live here. Check back often.</p></div>`;
 
   const postCards = posts.length
-    ? posts.map((p) => `<div class="card lg-post">${p.image_url ? `<img class="pic${p.signup_label ? ' poster' : ''}" src="${esc(p.image_url)}" alt="" loading="lazy">` : ''}<span class="date">${fmtDate(p.post_date)}</span><h3>${esc(p.title)}</h3><p>${esc(excerpt(p.body))}</p>${p.signup_label ? `<a class="btn-signup" href="/drifters/post/${esc(p.id)}${sfx}#signup">${esc(p.signup_label)}${extra && extra.signed && extra.signed[p.id] ? ' &#10003;' : ''}</a>` : ''}<a href="/drifters/post/${esc(p.id)}${sfx}">Read more &rarr;</a></div>`).join('')
+    ? posts.map((p) => `<div class="card lg-post">${p.image_url ? `<img class="pic${p.signup_label ? ' poster' : ''}" src="${esc(p.image_url)}" alt="" loading="lazy">` : ''}<span class="date">${fmtDate(p.post_date)}</span><h3>${esc(p.title)}</h3><p>${esc(excerpt(p.body))}</p>${p.link_label && p.link_url ? `<a class="btn-signup" style="margin-bottom:.6rem;" href="${esc(withPass(p.link_url, sfx))}">${esc(p.link_label)}</a>` : ''}${p.signup_label ? `<a class="btn-signup" href="/drifters/post/${esc(p.id)}${sfx}#signup">${esc(p.signup_label)}${extra && extra.signed && extra.signed[p.id] ? ' &#10003;' : ''}</a>` : ''}<a href="/drifters/post/${esc(p.id)}${sfx}">Read more &rarr;</a></div>`).join('')
     : '<p class="lg-empty">No news yet. Watch this space.</p>';
 
   const byDay = new Map();
@@ -877,6 +877,7 @@ function postPage(who, post, pass, extra) {
   <h1 style="margin:.3rem 0 1.2rem;">${esc(post.title)}</h1>
   ${post.image_url ? `<img class="hero-pic${post.signup_label ? ' poster' : ''}" src="${esc(post.image_url)}" alt="${esc(post.image_alt || '')}">` : ''}
   <div class="body">${richText(post.body) || '<p class="lg-empty">This post has no text yet.</p>'}</div>
+  ${post.link_label && post.link_url ? `<p style="margin:1.4rem 0;"><a class="btn btn-gold" href="${esc(withPass(post.link_url, sfx))}">${esc(post.link_label)}</a></p>` : ''}
   ${signupBlock(post, extra, pass)}
   ${bottleSlot(extra && extra.bottle, 0)}
 </div></section>${bottleScript(extra && extra.bottle, pass)}` + foot(who, pass);
@@ -1415,7 +1416,7 @@ function postEmailHtml(env, post, unsub) {
     ${optHtml}
   </td></tr>
   <tr><td style="padding:4px 32px 30px;" align="center">
-    <a href="${post.signup_label ? `${SITE}/drifters/post/${esc(post.id)}#signup` : `${SITE}/drifters`}" style="display:inline-block;background:#c9a545;color:#081627;text-decoration:none;font-weight:bold;font-size:16px;padding:13px 26px;border-radius:8px;">${post.signup_label ? esc(post.signup_label) : 'Open the Dive Bar'}</a>
+    <a href="${post.link_label && post.link_url ? esc(/^https?:/.test(post.link_url) ? post.link_url : SITE + post.link_url) : post.signup_label ? `${SITE}/drifters/post/${esc(post.id)}#signup` : `${SITE}/drifters`}" style="display:inline-block;background:#c9a545;color:#081627;text-decoration:none;font-weight:bold;font-size:16px;padding:13px 26px;border-radius:8px;">${post.link_label && post.link_url ? esc(post.link_label) : post.signup_label ? esc(post.signup_label) : 'Open the Dive Bar'}</a>
   </td></tr>
   <tr><td style="background:#f5efe2;padding:16px 32px;font-size:12px;line-height:1.6;color:#55606c;text-align:center;">
     You asked for Dive Bar updates on parrotheadscruise.com. <a href="${unsub}" style="color:#123152;">Unsubscribe</a> any time.<br>
@@ -1622,6 +1623,11 @@ function cleanRow(type, b) {
     if (b.signup_options !== undefined) row.signup_options = clip(b.signup_options, 4000);
     if (b.signup_release !== undefined) row.signup_release = clip(b.signup_release, 8000);
     if (b.image_alt !== undefined) row.image_alt = clip(b.image_alt, 300);
+    if (b.link_label !== undefined) row.link_label = clip(b.link_label, 60);
+    if (b.link_url !== undefined) {
+      const u = clip(b.link_url, 300);
+      row.link_url = /^(\/[^\s]*|https:\/\/[^\s]+)$/.test(u) ? u : '';
+    }
     if (b.signup_mode !== undefined) row.signup_mode = b.signup_mode === true || b.signup_mode === 'drawing' ? 'drawing' : '';
     if (b.signup_min !== undefined) { const n = parseInt(b.signup_min, 10); row.signup_min = n >= 1 && n <= 99 ? n : null; }
     if (b.image_url !== undefined) {
