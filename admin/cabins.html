@@ -281,6 +281,7 @@
   function upOpen() { $('upModal').style.display = 'flex'; }
   function upClose() { $('upModal').style.display = 'none'; if (upApplied) { upApplied = false; load(); } }
   function change(oldV, newV) { if (oldV === newV) return 'no change'; return (oldV == null ? 'none' : money(oldV)) + ' &rarr; ' + (newV == null ? 'unknown' : money(newV)); }
+  function textChange(oldV, newV, none) { if (!newV) return none; if (oldV === newV) return esc(newV) + ' (already there)'; return (oldV ? esc(oldV) : 'none') + ' &rarr; <b>' + esc(newV) + '</b>'; }
   function renderUp() {
     $('upList').innerHTML = upItems.map(function (it, idx) {
       var h = '<div class="up-card"><div class="h"><b>' + esc(it.file.name) + '</b><button class="a-btn a-btn-ghost" data-uprm="' + idx + '" style="padding:.2em .6em;font-size:.78rem;">Remove</button></div>';
@@ -288,7 +289,7 @@
       if (it.error) return h + '<div class="up-err">' + esc(it.error) + '</div></div>';
       var d = it.read, b = d.booking;
       h += '<div class="bk">Booking <b>' + esc(b.bookingId) + '</b> &middot; ' + esc(b.ship || '') + ' &middot; sails ' + esc(niceDate(b.departDate)) + ' &middot; ' + b.guestsTotal + ' guest' + (b.guestsTotal === 1 ? '' : 's') +
-        '<br>Total <b>' + money(b.totalCents) + '</b> &middot; Paid <b>' + money(b.paidCents) + '</b> &middot; Still due <b>' + money(b.dueCents) + '</b></div>';
+        '<br>Email in the corner of the PDF: <b>' + (b.leadEmail ? esc(b.leadEmail) : 'none found') + '</b><br>Total <b>' + money(b.totalCents) + '</b> &middot; Paid <b>' + money(b.paidCents) + '</b> &middot; Still due <b>' + money(b.dueCents) + '</b></div>';
       (d.warnings || []).concat(b.warnings || []).forEach(function (w) { h += '<div class="up-warn">' + esc(w) + '</div>'; });
       if (!d.storage) h += '<div class="up-warn">PDF storage is not connected yet, so the amounts will be saved but the PDF itself will not be kept.</div>';
       h += '<table class="up-rooms">';
@@ -298,7 +299,7 @@
         h += '<tr><td style="width:28px;"><input type="checkbox" data-uppick="' + idx + ':' + ri + '"' + (it.picked[ri] ? ' checked' : '') + (can ? '' : ' disabled') + '></td>' +
           '<td><b>Cabin ' + esc(r.cabin_number) + '</b><br><span class="pay-sub">' + esc(r.category || '') + '</span></td>' +
           '<td>' + (r.cabin_id ? '<span class="ok">' + esc(r.cabin_name || '(no name)') + '</span>' : '<span class="no">Not on our list</span>') + '<br><span class="pay-sub">In the PDF: ' + esc((r.guests || []).join(', ')) + '</span></td>' +
-          '<td>Total: ' + change(cur.total_cents, r.next.total_cents) + '<br>Paid: ' + change(cur.paid_cents, r.next.paid_cents) + '<br><b>Balance ' + (r.next.due_cents == null ? 'unknown' : money(r.next.due_cents)) + '</b></td></tr>';
+          '<td>Reservation #: ' + textChange(r.res.current, r.res.next, 'none') + '<br>Email: ' + (r.email.action === 'keep' ? esc(r.email.current) + ' (kept, not replaced)' : textChange(r.email.current, r.email.next, 'none found')) + '<br>Total: ' + change(cur.total_cents, r.next.total_cents) + '<br>Paid: ' + change(cur.paid_cents, r.next.paid_cents) + '<br><b>Balance ' + (r.next.due_cents == null ? 'unknown' : money(r.next.due_cents)) + '</b></td></tr>';
         (r.warn || []).forEach(function (w) { h += '<tr><td></td><td colspan="3"><div class="up-warn">' + esc(w) + '</div></td></tr>'; });
       });
       return h + '</table></div>';

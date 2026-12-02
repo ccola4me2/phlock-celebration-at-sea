@@ -11,7 +11,10 @@
 //   GET  /api/admin/cabins/file?id=              opens a kept PDF (admins only)
 //   POST /api/admin/cabins/file/delete           { id }
 //
-// The PDF also holds guests' dates of birth, emails and phone numbers and the agent's commission. None of that is
+// Besides the money, applying also puts the booking id on the cabin as its reservation number, and the email printed in
+// the top left corner of the PDF in the cabin's email when that cabin has none (an email already there is never replaced).
+//
+// The PDF also holds guests' dates of birth, phone numbers and the agent's commission. None of that is
 // copied anywhere by this code; it only lives inside the file, which is private and opens only for a signed-in admin.
 
 import { json } from './util.js';
@@ -28,6 +31,19 @@ const clip = (s, n) => String(s == null ? '' : s).trim().slice(0, n);
 const norm = (s) => String(s || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 
+/**
+ * The email printed in the top left corner of the confirmation, above "AGENCY COPY" and the booking id, next to the lead
+ * guest's name and phone. Returns it lowercased, or '' when there is none. Only that corner is searched, so the cruise
+ * line's own address further down the page can never be picked up.
+ */
+export function leadEmailOf(text) {
+  const t = String(text || '');
+  const at = t.search(/BOOKING ID:/i);
+  const top = t.slice(0, at >= 0 ? Math.min(at, 600) : 400);
+  const m = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(top);
+  return m ? m[0].toLowerCase() : '';
+}
+
 /** The uploaded PDF, read. Returns { error, status } or { buf, read }. */
 async function readUpload(request) {
   const buf = await request.arrayBuffer().catch(() => null);
@@ -42,6 +58,7 @@ async function readUpload(request) {
   }
   const read = parseMasAgentCopy(file.text);
   if (!read.ok) return { error: read.reason, status: 400 };
+  read.leadEmail = leadEmailOf(file.text);
   if (!read.rooms.length) return { error: 'No stateroom could be found in that confirmation.', status: 400 };
   return { buf, read };
 }
@@ -63,11 +80,20 @@ export function planRooms(read, cabins) {
     const paid = !multi ? read.paidCents : shared && read.paidCents !== null ? Math.round(read.paidCents * share(i)) : null;
     const warn = [];
     let state = 'ok';
+    // The booking id goes on the cabin as its reservation number; the email from the corner goes in when the cabin has none.
+    let resAction = 'fill';
+    let emailAction = read.leadEmail ? 'fill' : 'none';
     if (read.cancelled) { state = 'cancelled'; warn.push('This booking says it is cancelled. Nothing is changed for a cancelled booking; check the cabin yourself.'); }
     else if (!cabin) { state = 'not_found'; warn.push(`Cabin ${room.cabin} is not on our cabin list.`); }
     else {
       if (cabin.status === 'available') warn.push('Our list shows this cabin as Available, but the cruise line has a booking on it.');
-      if (cabin.res_number && norm(cabin.res_number) !== norm(read.bookingId)) { state = 'res_mismatch'; warn.push(`Our list has reservation ${cabin.res_number} on this cabin, and this confirmation is booking ${read.bookingId}.`); }
+      if (cabin.res_number && norm(cabin.res_number) !== norm(read.bookingId)) { state = 'res_mismatch'; resAction = 'replace'; warn.push(`Our list has reservation ${cabin.res_number} on this cabin, and this confirmation is booking ${read.bookingId}. Applying it will replace our number with the booking id.`); }
+      else if (cabin.res_number) resAction = 'same';
+      const have = String(cabin.email || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+      if (read.leadEmail && have.length) {
+        if (have.includes(read.leadEmail)) emailAction = 'same';
+        else { emailAction = 'keep'; warn.push(`This cabin already has the email ${have.join(', ')}, so the confirmation's ${read.leadEmail} was not added. Change it on the cabin if it should be replaced.`); }
+      }
     }
     if (multi && shared) warn.push('This booking has more than one cabin, so its money is shared out by cabin price.');
     if (total === null || total === undefined) warn.push('A total could not be found for this cabin.');
@@ -76,13 +102,15 @@ export function planRooms(read, cabins) {
       cabin_id: cabin ? cabin.id : null, cabin_name: cabin ? cabin.name : '',
       current: cabin ? { total_cents: cabin.total_cents == null ? null : cabin.total_cents, paid_cents: cabin.paid_cents == null ? null : cabin.paid_cents, paid_full: cabin.paid_full ? 1 : 0, as_of: cabin.paid_as_of || '' } : null,
       next: { total_cents: total === undefined ? null : total, paid_cents: paid === undefined ? null : paid, due_cents: total != null && paid != null ? Math.max(0, total - paid) : null },
+      res: { current: cabin ? String(cabin.res_number || '') : '', next: String(read.bookingId), action: resAction },
+      email: { current: cabin ? String(cabin.email || '') : '', next: read.leadEmail || '', action: emailAction },
     };
   });
 }
 
 function bookingSummary(read) {
   return {
-    bookingId: read.bookingId, bookingDate: read.bookingDate, bookedBy: read.bookedBy, itinerary: read.itinerary, ship: read.ship,
+    bookingId: read.bookingId, leadEmail: read.leadEmail || '', bookingDate: read.bookingDate, bookedBy: read.bookedBy, itinerary: read.itinerary, ship: read.ship,
     departDate: read.departDate, returnDate: read.returnDate, cancelled: read.cancelled, guestsTotal: read.guestsTotal,
     totalCents: read.totalCents, paidCents: read.paidCents, dueCents: read.dueCents,
     enhancements: (read.enhancements || []).map((e) => ({ name: e.name, qty: e.qty, totalCents: e.totalCents })), warnings: read.warnings || [],
@@ -130,7 +158,9 @@ export async function handleConfirmationApply(request, env, url) {
   const now = Date.now();
   const applied = [];
   for (const p of doing) {
-    await updateCabin(env.DB, p.cabin_id, { total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, paid_as_of: today(), paid_full: 0 });
+    const fields = { total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, paid_as_of: today(), paid_full: 0, res_number: p.res.next };
+    if (p.email.action === 'fill') fields.email = p.email.next;
+    await updateCabin(env.DB, p.cabin_id, fields);
     if (key) await insertCabinFile(env.DB, { id: crypto.randomUUID(), cabin_id: p.cabin_id, booking_id: String(read.bookingId), r2_key: key, filename, size: got.buf.byteLength, uploaded_by: admin.email, uploaded_at: now, total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, due_cents: p.next.due_cents });
     applied.push(String(p.cabin_number));
   }
