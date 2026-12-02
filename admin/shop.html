@@ -40,6 +40,9 @@
       <label class="a-field"><span>Shop is open to guests</span><span style="display:inline-flex;align-items:center;gap:0.5em;padding-top:0.5em;"><input type="checkbox" id="sOpen"> Open (guests can order). Unchecked, guests see "opens soon" and you can still preview.</span></label>
       <label class="a-field"><span>How guests order</span><select class="a-input" id="sMode"><option value="preorder">Pre-orders: reserve now, pay later (no Stripe)</option><option value="pay">Pay by card with Stripe (needs the Stripe keys)</option></select></label>
       <label class="a-field" style="grid-column:1/-1;"><span>How and when they pay (pre-orders). Shown on the page and in the confirmation email. Leave empty for "We will email you how to pay before the cruise."</span><input class="a-input" id="sPaynote" maxlength="300" placeholder="e.g. Pay Lori at registration by cash or Venmo."></label>
+      <label class="a-field"><span>Sales tax % on an order picked up on the ship (blank = none)</span><input class="a-input" id="sTaxPickup" inputmode="decimal" placeholder="e.g. 7"></label>
+      <label class="a-field"><span>Sales tax % on an order shipped to a Florida address (blank = none; other states are not taxed)</span><input class="a-input" id="sTaxShip" inputmode="decimal" placeholder="e.g. 7"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Shipping and handling</span><span style="display:inline-flex;align-items:center;gap:0.5em;padding-top:0.5em;"><input type="checkbox" id="sTaxOnShipping"> Charge sales tax on the shipping and handling too (ask your accountant; the state rate plus the county rate depends on where the order is delivered)</span></label>
       <label class="a-field"><span>Order by date (shown to guests, optional)</span><input class="a-input" id="sOrderby" placeholder="e.g. March 1, 2027"></label>
       <label class="a-field" style="grid-column:1/-1;"><span>Shipping and handling prices, added to the listed pick-up price: one line per size, "up to N items | price". When these lines are empty, or an order is bigger than the last line, a pre-order that asks for shipping is saved with the shipping left to quote: you enter the amount on the order below and the guest is emailed the new total.</span><textarea class="a-input" id="sShipping" rows="4" placeholder="4 | 5.00&#10;10 | 8.00"></textarea></label>
     </div>
@@ -124,6 +127,9 @@
     $('sShipping').value = d.settings.shipping || '';
     $('sMode').value = d.settings.mode || 'preorder';
     $('sPaynote').value = d.settings.paynote || '';
+    $('sTaxPickup').value = d.settings.tax_pickup || '';
+    $('sTaxShip').value = d.settings.tax_ship || '';
+    $('sTaxOnShipping').checked = !!d.settings.tax_on_shipping;
     var t = d.totals || {};
     $('liveTotal').textContent = money(t.live_cents);
     $('liveSub').textContent = (t.live_orders || 0) + ' paid order' + (t.live_orders === 1 ? '' : 's') + ', ' + (t.reserved_orders || 0) + ' reserved (' + money(t.reserved_cents) + ' still to collect)';
@@ -167,7 +173,7 @@
         else act += '<label style="white-space:nowrap;"><input type="checkbox" data-hand="' + o.id + '"' + (o.handed_out_at ? ' checked' : '') + '> Handed out</label>';
         if (pre) act += '<br><button class="a-btn a-btn-ghost" data-cancelorder="' + o.id + '" style="padding:0.3em 0.7em;margin-top:0.3rem;">Cancel</button>';
       }
-      return '<tr><td style="white-space:nowrap;">' + new Date(o.created_at).toLocaleDateString() + '</td><td>' + esc(o.res_number) + '</td><td>' + esc(o.name) + (o.note ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + esc(o.note) + '</span>' : '') + '</td><td>' + lines + '</td><td>' + deliver + '</td><td class="num">' + money(o.paid_cents != null ? o.paid_cents : o.total_cents) + '</td><td>' + status + '</td><td>' + act + '</td></tr>';
+      return '<tr><td style="white-space:nowrap;">' + new Date(o.created_at).toLocaleDateString() + '</td><td>' + esc(o.res_number) + '</td><td>' + esc(o.name) + (o.note ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + esc(o.note) + '</span>' : '') + '</td><td>' + lines + '</td><td>' + deliver + '</td><td class="num">' + money(o.paid_cents != null ? o.paid_cents : o.total_cents) + (o.tax_cents ? '<br><span style="font-size:0.78rem;color:var(--a-soft);">incl. ' + money(o.tax_cents) + ' tax</span>' : '') + '</td><td>' + status + '</td><td>' + act + '</td></tr>';
     }).join('');
     document.querySelectorAll('[data-shipamt]').forEach(function (i) { i.onchange = async function () { var r = await post('/api/admin/shop/order', { id: i.getAttribute('data-shipamt'), shipping: i.value }); if (!r.ok) alert(r.d.error || 'Could not save the shipping.'); load(); }; });
     document.querySelectorAll('[data-paid]').forEach(function (c) { c.onchange = async function () { await post('/api/admin/shop/order', { id: c.getAttribute('data-paid'), paid: c.checked }); load(); }; });
@@ -187,8 +193,8 @@
   }
 
   $('saveSettings').onclick = async function () {
-    var r = await post('/api/admin/shop/settings', { open: $('sOpen').checked, orderby: $('sOrderby').value, shipping: $('sShipping').value, mode: $('sMode').value, paynote: $('sPaynote').value });
-    var m = $('settingsMsg'); m.hidden = false; m.className = 'a-msg ' + (r.ok ? 'ok' : 'err'); m.textContent = r.ok ? 'Saved ✓' : 'Could not save.';
+    var r = await post('/api/admin/shop/settings', { open: $('sOpen').checked, orderby: $('sOrderby').value, shipping: $('sShipping').value, mode: $('sMode').value, paynote: $('sPaynote').value, tax_pickup: $('sTaxPickup').value, tax_ship: $('sTaxShip').value, tax_on_shipping: $('sTaxOnShipping').checked });
+    var m = $('settingsMsg'); m.hidden = false; m.className = 'a-msg ' + (r.ok ? 'ok' : 'err'); m.textContent = r.ok ? 'Saved ✓' : (r.d.error || 'Could not save.');
     if (r.ok) load();
   };
 

@@ -50,6 +50,29 @@ export function shippingCents(tiers, count) {
   return null;
 }
 
+// ---- sales tax ----
+// Rates are set in Admin (never in code) because they depend on the county and on the accountant's advice. One rate for an
+// order picked up on the ship, one for an order shipped to a Florida address; an order shipped anywhere else has none. A rate
+// left blank means no tax. The same arithmetic runs in the shop page, so the total a guest sees is the total that is saved.
+export function taxRates(settings) {
+  const n = (v) => {
+    const x = parseFloat(String(v == null ? '' : v).replace(/[%\s]/g, ''));
+    return Number.isFinite(x) && x > 0 && x <= 15 ? x : 0;
+  };
+  return { pickup: n(settings && settings.shop_tax_pickup), ship: n(settings && settings.shop_tax_ship), onShipping: !!(settings && settings.shop_tax_on_shipping === '1') };
+}
+
+export const isFlorida = (state) => /^(fl|fla\.?|florida)$/i.test(String(state || '').trim());
+
+/** Sales tax in cents on an order: the items, plus the shipping and handling when that is switched on. */
+export function salesTaxCents(settings, delivery, state, itemsCents, shippingCents) {
+  const r = taxRates(settings);
+  const rate = delivery === 'ship' ? (isFlorida(state) ? r.ship : 0) : r.pickup;
+  if (!rate) return 0;
+  const base = itemsCents + (r.onShipping && delivery === 'ship' ? shippingCents : 0);
+  return Math.round((base * rate) / 100);
+}
+
 // ---- pricing ----
 /** The choices an item comes in ("Men's S, Men's M"), as a clean list. An item with none has no choices to make. */
 export function optionList(text) {
@@ -128,6 +151,7 @@ export async function shopReserve(env, cabin, body) {
   }
   const id = crypto.randomUUID();
   const email = list(String(cabin.email || '').replace(/[;\s]+/g, ',')).find((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) || '';
+  const tax = salesTaxCents(settings, delivery, shipTo ? JSON.parse(shipTo).state : '', priced.items_cents, shipping);
   await insertShopOrder(env.DB, {
     id,
     created_at: Date.now(),
@@ -138,7 +162,8 @@ export async function shopReserve(env, cabin, body) {
     items: JSON.stringify(priced.lines),
     items_cents: priced.items_cents,
     shipping_cents: shipping,
-    total_cents: priced.total_cents + shipping,
+    tax_cents: tax,
+    total_cents: priced.total_cents + shipping + tax,
     charity_cents: priced.charity_cents,
     delivery,
     note: clip(body.note, 300),
@@ -242,6 +267,14 @@ function itemsOf(row) {
   }
 }
 
+function addressState(row) {
+  try {
+    return JSON.parse(row.ship_to || '{}').state || '';
+  } catch {
+    return '';
+  }
+}
+
 function addressLines(row) {
   try {
     const a = JSON.parse(row.ship_to || '{}');
@@ -258,6 +291,7 @@ export function reservationMessage(row, settings) {
   const rows = items.map((l) => `${l.qty} x ${l.name}  ${money(l.qty * l.price_cents)}`);
   const ship = row.delivery === 'ship';
   if (ship) rows.push(row.shipping_cents ? `Shipping and handling  ${money(row.shipping_cents)}` : 'Shipping and handling  to be confirmed');
+  if (row.tax_cents) rows.push(`Sales tax  ${money(row.tax_cents)}`);
   rows.push(`Total  ${money(row.total_cents)}${ship && !row.shipping_cents ? ' plus shipping and handling' : ''}`);
   const how = ship
     ? `We will ship it to:\n${addressLines(row).join('\n')}\n\nThe prices above are the pick up prices, so shipping and handling is extra.${row.shipping_cents ? '' : ' We will email you the cost before you pay.'}`
@@ -381,8 +415,8 @@ export async function handleShopAdmin(request, env, url) {
     const paid = orders.filter((o) => o.status === 'paid');
     if (url.searchParams.get('format') === 'csv') {
       const escCsv = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-      const lines = ['date,status,mode,reservation,name,email,items,delivery,shipping,total,ship_to,note,handed_out,shipped,tracking'].concat(
-        orders.map((o) => [new Date(o.created_at).toISOString(), o.status, o.mode || '', o.res_number, o.name, o.email, itemsOf(o).map((l) => l.qty + ' x ' + l.name).join('; '), o.delivery, (o.shipping_cents / 100).toFixed(2), (o.total_cents / 100).toFixed(2), addressLines(o).join(' / '), o.note, o.handed_out_at ? new Date(o.handed_out_at).toISOString() : '', o.shipped_at ? new Date(o.shipped_at).toISOString() : '', o.tracking].map(escCsv).join(','))
+      const lines = ['date,status,mode,reservation,name,email,items,delivery,shipping,tax,total,ship_to,note,handed_out,shipped,tracking'].concat(
+        orders.map((o) => [new Date(o.created_at).toISOString(), o.status, o.mode || '', o.res_number, o.name, o.email, itemsOf(o).map((l) => l.qty + ' x ' + l.name).join('; '), o.delivery, (o.shipping_cents / 100).toFixed(2), ((o.tax_cents || 0) / 100).toFixed(2), (o.total_cents / 100).toFixed(2), addressLines(o).join(' / '), o.note, o.handed_out_at ? new Date(o.handed_out_at).toISOString() : '', o.shipped_at ? new Date(o.shipped_at).toISOString() : '', o.tracking].map(escCsv).join(','))
       );
       return new Response(lines.join('\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="shop-orders.csv"', 'Cache-Control': 'no-store' } });
     }
@@ -394,7 +428,7 @@ export async function handleShopAdmin(request, env, url) {
     return json({
       items,
       orders: orders.map((o) => Object.assign({}, o, { lines: itemsOf(o), address: addressLines(o) })),
-      settings: { open: settings.shop_open === '1', orderby: settings.shop_orderby || '', shipping: settings.shop_shipping || '', mode: shopMode(settings), paynote: settings.shop_paynote || '' },
+      settings: { open: settings.shop_open === '1', orderby: settings.shop_orderby || '', shipping: settings.shop_shipping || '', mode: shopMode(settings), paynote: settings.shop_paynote || '', tax_pickup: settings.shop_tax_pickup || '', tax_ship: settings.shop_tax_ship || '', tax_on_shipping: settings.shop_tax_on_shipping === '1' },
       totals: { live_orders: live.length, live_cents: live.reduce((n, o) => n + (o.paid_cents || 0), 0), charity_cents: live.reduce((n, o) => n + (o.charity_cents || 0), 0), test_orders: paid.length - live.length, reserved_orders: reserved.length, reserved_cents: reserved.reduce((n, o) => n + (o.total_cents || 0), 0) },
       to_make: Object.entries(toMake).map(([name, qty]) => ({ name, qty })),
       stripe: { configured: !!env.STRIPE_SECRET_KEY, webhook: !!env.STRIPE_WEBHOOK_SECRET, mode: env.STRIPE_SECRET_KEY ? stripeMode(env) : '' },
@@ -431,6 +465,13 @@ export async function handleShopAdmin(request, env, url) {
     if (body.shipping !== undefined) await setLoungeSetting(env.DB, 'shop_shipping', clip(body.shipping, 600));
     if (body.mode !== undefined) await setLoungeSetting(env.DB, 'shop_mode', body.mode === 'pay' ? 'pay' : 'preorder');
     if (body.paynote !== undefined) await setLoungeSetting(env.DB, 'shop_paynote', clip(body.paynote, 300));
+    for (const [key, set] of [['tax_pickup', 'shop_tax_pickup'], ['tax_ship', 'shop_tax_ship']]) {
+      if (body[key] === undefined) continue;
+      const raw = String(body[key]).replace(/[%\s]/g, '');
+      if (raw !== '' && !(/^\d{1,2}(\.\d{1,3})?$/.test(raw) && parseFloat(raw) <= 15)) return json({ error: 'A tax rate is a percent between 0 and 15, like 7 or 7.5.' }, 400);
+      await setLoungeSetting(env.DB, set, raw);
+    }
+    if (body.tax_on_shipping !== undefined) await setLoungeSetting(env.DB, 'shop_tax_on_shipping', body.tax_on_shipping ? '1' : '0');
     return json({ ok: true });
   }
   if (path === '/api/admin/shop/order') {
@@ -448,7 +489,9 @@ export async function handleShopAdmin(request, env, url) {
       if (body.shipping !== undefined && o.delivery === 'ship' && o.status === 'reserved') {
         const c = Math.round(Number(String(body.shipping).replace(/[$,\s]/g, '')) * 100);
         if (!(c >= 0 && c <= 50000)) return json({ error: 'The shipping must be between $0.00 and $500.00.' }, 400);
-        await updateShopOrderStatus(env.DB, id, { shipping_cents: c, total_cents: o.items_cents + c });
+        const st = await getLoungeSettings(env.DB);
+        const tax = salesTaxCents(st, 'ship', addressState(o), o.items_cents, c);
+        await updateShopOrderStatus(env.DB, id, { shipping_cents: c, tax_cents: tax, total_cents: o.items_cents + c + tax });
         if (c > 0 && c !== o.shipping_cents) await shippingQuoteEmail(env, await getShopOrder(env.DB, id));
       }
       if (body.paid !== undefined && (o.status === 'reserved' || o.status === 'paid')) {

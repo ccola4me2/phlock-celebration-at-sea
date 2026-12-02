@@ -54,7 +54,7 @@ import {
   listShopOrders,
 } from './db.js';
 import { christenPirate, previewPirate } from './pirates.js';
-import { shopCheckout, shopReserve, shopCancel, shopMode, parseShipping, optionList } from './shop.js';
+import { shopCheckout, shopReserve, shopCancel, shopMode, parseShipping, optionList, taxRates } from './shop.js';
 import { money, stripeMode } from './stripe.js';
 import { json, parseCookies, randomToken, sha256Hex, testAddress } from './util.js';
 
@@ -1249,10 +1249,11 @@ function shopPage(whoName, pass, c) {
   const tiers = parseShipping(c.settings.shop_shipping);
   const pre = !!c.pre;
   const live = !!c.cabin && open && (pre || c.configured);
+  const tx = taxRates(c.settings);
   const payNote = String(c.settings.shop_paynote || '').trim() || 'We will email you how to pay before the cruise.';
   const intro = `<div class="shop-hero"><span class="eyebrow">Drifters Dive Bar</span><h1>The Drifters Shop</h1>
     <p>Handmade by Drifters, so you know these did not come from a big company. A portion of every item goes to Cruising for Change.</p>
-    ${pre ? '<p><b>Prices are for pick up on the ship at cruise registration.</b> If you would like it shipped, shipping and handling is added.</p>' : ''}
+    ${pre ? `<p><b>Prices are for pick up on the ship at cruise registration.</b> If you would like it shipped, shipping and handling is added.${tx.pickup || tx.ship ? ' Sales tax is added to your total.' : ''}</p>` : ''}
     ${!pre && c.committed > 0 ? `<span class="shop-raised">${esc(money(c.committed))} committed to Cruising for Change so far</span>` : ''}</div>`;
   if (!open && !c.admin) {
     return head('Drifters Shop') + `<section><div class="container lg-article">${intro}<div class="shop-flash info" style="text-align:center;">The shop opens soon. We will let you know on the Dive Bar when it does.</div><p style="text-align:center;"><a href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">&larr; Back to the Dive Bar</a></p></div></section>` + foot(whoName, pass);
@@ -1314,11 +1315,14 @@ function shopPage(whoName, pass, c) {
       }).join('')}</div>`
     : '';
   const script = live ? `<script>(function(){
+var TAX={p:${tx.pickup},s:${tx.ship},os:${tx.onShipping ? 'true' : 'false'}};
 var PRE=${pre ? 'true' : 'false'},ITEMS=${JSON.stringify(c.items.map((i) => ({ id: i.id, name: i.name, p: i.price_cents }))).replace(/</g, '\\u003c')},TIERS=${JSON.stringify(tiers)},PASS=${JSON.stringify(pass || '')};
 var $=function(i){return document.getElementById(i);},busy=false;
 function money(c){c=Math.round(c);var s=String(Math.floor(Math.abs(c)/100)),o='';while(s.length>3){o=','+s.slice(-3)+o;s=s.slice(0,-3);}return '$'+s+o+'.'+('0'+Math.abs(c)%100).slice(-2);}
 function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
 function dlv(){return document.querySelector('input[name=dlv]:checked').value;}
+function isFL(v){return /^(fl|fla\.?|florida)$/i.test(String(v||'').trim());}
+function taxFor(d,items,ship){var r=d==='ship'?($('aState')&&isFL($('aState').value)?TAX.s:0):TAX.p;if(!r)return {c:0,r:0};var b=items+(TAX.os&&d==='ship'&&ship?ship:0);return {c:Math.round(b*r/100),r:r};}
 function shipFor(n){for(var i=0;i<TIERS.length;i++){if(n<=TIERS[i].upto)return TIERS[i].cents;}return null;}
 function state(){var q={},n=0,cents=0,lines=[];document.querySelectorAll('.sq').forEach(function(el){var v=parseInt(el.value,10)||0,p=parseInt(el.getAttribute('data-p'),10)||0;if(v>0){q[el.getAttribute('data-key')]=v;n+=v;cents+=v*p;lines.push({n:el.getAttribute('data-n'),v:v,c:v*p});}});return {q:q,n:n,cents:cents,lines:lines};}
 function render(){var s=state(),d=dlv(),ship=d==='ship'?shipFor(s.n):0;
@@ -1327,14 +1331,17 @@ var h='';
 if(!s.n){h='<p class="shop-note" style="margin:0;">Pick a quantity above to start your order.</p>';}
 else{s.lines.forEach(function(l){h+='<div class="line"><span>'+l.v+' x '+esc(l.n)+'</span><span>'+money(l.c)+'</span></div>';});
 if(d==='ship'){h+='<div class="line"><span>Shipping and handling</span><span>'+(ship===null?(PRE?'to be confirmed':'ask Lori'):money(ship))+'</span></div>';}
-h+='<div class="line tot"><span>Total</span><span>'+(ship===null?(PRE?money(s.cents)+' plus shipping':'-'):money(s.cents+ship))+'</span></div>';}
+var tx=taxFor(d,s.cents,ship||0);if(tx.c){h+='<div class="line"><span>Sales tax ('+tx.r+'%)</span><span>'+money(tx.c)+'</span></div>';}
+h+='<div class="line tot"><span>Total</span><span>'+(ship===null?(PRE?money(s.cents+tx.c)+' plus shipping':'-'):money(s.cents+ship+tx.c))+'</span></div>';}
 if(PRE&&$('addr'))$('addr').hidden=d!=='ship';
 $('cartLines').innerHTML=h;
 var m=$('cartMsg');
 if(!PRE&&d==='ship'&&s.n&&ship===null){m.textContent='That is more items than our shipping prices cover. Please ask Lori for a shipping quote, or choose pick up.';m.hidden=false;}else{m.hidden=true;}
-$('payBtn').textContent=PRE?(s.n?'Reserve my order ('+money(s.cents+(ship||0))+(d==='ship'&&ship===null?' plus shipping':'')+')':'Reserve my order'):(s.n&&ship!==null?'Pay '+money(s.cents+(ship||0))+' with card':'Pay with card');
+var tt=taxFor(d,s.cents,ship||0).c;
+$('payBtn').textContent=PRE?(s.n?'Reserve my order ('+money(s.cents+(ship||0)+tt)+(d==='ship'&&ship===null?' plus shipping':'')+')':'Reserve my order'):(s.n&&ship!==null?'Pay '+money(s.cents+(ship||0))+' with card':'Pay with card');
 $('payBtn').disabled=busy||!s.n||(!PRE&&ship===null);}
 document.querySelectorAll('.sq,input[name=dlv]').forEach(function(e){e.addEventListener('change',render);});
+if($('aState'))$('aState').addEventListener('input',render);
 $('payBtn').onclick=function(){if(busy)return;var s=state();if(!s.n)return;
 var body={items:s.q,delivery:dlv(),note:$('cartNote').value,s:PASS};
 if(PRE&&body.delivery==='ship'){var a={name:$('aName').value.trim(),line1:$('aLine1').value.trim(),line2:$('aLine2').value.trim(),city:$('aCity').value.trim(),state:$('aState').value.trim(),postal_code:$('aZip').value.trim()};

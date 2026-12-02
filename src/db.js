@@ -321,6 +321,8 @@ export async function ensureSchema(db) {
     'ALTER TABLE lounge_pirates ADD COLUMN parts TEXT',
     // A shop item can come in choices (sizes): a comma separated list, one quantity per choice.
     'ALTER TABLE shop_items ADD COLUMN options TEXT',
+    // Sales tax added to a shop order, in cents (worked out on the server from the rates set in Admin).
+    'ALTER TABLE shop_orders ADD COLUMN tax_cents INTEGER NOT NULL DEFAULT 0',
   ];
   for (const sql of migrations) {
     try {
@@ -1063,10 +1065,10 @@ export function deleteShopItem(db, id) {
 export function insertShopOrder(db, o) {
   return db
     .prepare(
-      `INSERT INTO shop_orders (id, created_at, cabin_id, res_number, name, email, items, items_cents, shipping_cents, total_cents, charity_cents, delivery, note, status, mode, ship_to)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      `INSERT INTO shop_orders (id, created_at, cabin_id, res_number, name, email, items, items_cents, shipping_cents, total_cents, charity_cents, delivery, note, status, mode, ship_to, tax_cents)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     )
-    .bind(o.id, o.created_at, o.cabin_id, o.res_number || '', o.name || '', o.email || '', o.items, o.items_cents, o.shipping_cents, o.total_cents, o.charity_cents, o.delivery, o.note || '', o.status || 'pending', o.mode || null, o.ship_to || null)
+    .bind(o.id, o.created_at, o.cabin_id, o.res_number || '', o.name || '', o.email || '', o.items, o.items_cents, o.shipping_cents, o.total_cents, o.charity_cents, o.delivery, o.note || '', o.status || 'pending', o.mode || null, o.ship_to || null, o.tax_cents || 0)
     .run();
 }
 
@@ -1109,7 +1111,7 @@ export async function listShopOrders(db, opts) {
 export function updateShopOrderStatus(db, id, f) {
   const cols = [];
   const args = [];
-  for (const k of ['status', 'paid_at', 'paid_cents', 'shipping_cents', 'total_cents']) if (f[k] !== undefined) { cols.push(`${k} = ?`); args.push(f[k]); }
+  for (const k of ['status', 'paid_at', 'paid_cents', 'shipping_cents', 'total_cents', 'tax_cents']) if (f[k] !== undefined) { cols.push(`${k} = ?`); args.push(f[k]); }
   if (!cols.length) return null;
   return db.prepare(`UPDATE shop_orders SET ${cols.join(', ')} WHERE id = ?`).bind(...args, id).run();
 }
