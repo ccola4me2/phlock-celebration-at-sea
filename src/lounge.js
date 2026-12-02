@@ -1293,9 +1293,9 @@ function shopPage(whoName, pass, c) {
     <h2>Your order</h2>
     <div id="cartLines"><p class="shop-note" style="margin:0;">Pick a quantity above to start your order.</p></div>
     <div class="how">
-      <label id="lbPickup" class="sel"><input type="radio" name="dlv" value="pickup" checked> <span>Pick up on the ship at registration<small>${pre ? 'The listed price. Nothing extra.' : 'We hand it to you when you check in. Nothing to pay for delivery.'}</small></span></label>
+      <label id="lbPickup" class="sel"><input type="radio" name="dlv" value="pickup" checked> <span>Pick up on the ship at registration<small>${pre ? (tx.pickup ? 'The listed price plus sales tax. No shipping charge.' : 'The listed price. No shipping charge.') : 'We hand it to you when you check in. Nothing to pay for delivery.'}</small></span></label>
       ${pre
-        ? `<label id="lbShip"><input type="radio" name="dlv" value="ship"> <span>Ship it to me<small>Shipping and handling is extra. ${shipOk ? 'It is priced by how many items you order.' : 'We will email you the cost before you pay.'} You enter your address below.</small></span></label>`
+        ? `<label id="lbShip"><input type="radio" name="dlv" value="ship"> <span>Ship it to me<small>Shipping and handling is extra${tx.ship ? ', plus sales tax on orders shipped to Florida' : ''}. ${shipOk ? 'It is priced by how many items you order.' : 'We will email you the cost before you pay.'} You enter your address below.</small></span></label>`
         : `<label id="lbShip"${shipOk ? '' : ' class="off"'}><input type="radio" name="dlv" value="ship"${shipOk ? '' : ' disabled'}> <span>Ship it to me<small id="shipSmall">${shipOk ? 'For gifts or if you will not be at registration. You enter your address on the payment page.' : 'Shipping is not set up yet. Ask Lori if you need it shipped.'}</small></span></label>`}
     </div>
     ${pre ? `<div id="addr" hidden style="margin:.2rem 0 .8rem;"><div style="font-weight:600;font-size:.9rem;margin-bottom:.4rem;">Where should we ship it? (United States)</div>
