@@ -100,7 +100,7 @@ export function planRooms(read, cabins) {
     return {
       cabin_number: room.cabin, category: room.category, guests: room.guests, state, warn,
       cabin_id: cabin ? cabin.id : null, cabin_name: cabin ? cabin.name : '',
-      current: cabin ? { total_cents: cabin.total_cents == null ? null : cabin.total_cents, paid_cents: cabin.paid_cents == null ? null : cabin.paid_cents, paid_full: cabin.paid_full ? 1 : 0, as_of: cabin.paid_as_of || '' } : null,
+      current: cabin ? { drifter: cabin.drifter === 'Current' || cabin.drifter === 'New' ? cabin.drifter : '', total_cents: cabin.total_cents == null ? null : cabin.total_cents, paid_cents: cabin.paid_cents == null ? null : cabin.paid_cents, paid_full: cabin.paid_full ? 1 : 0, as_of: cabin.paid_as_of || '' } : null,
       next: { total_cents: total === undefined ? null : total, paid_cents: paid === undefined ? null : paid, due_cents: total != null && paid != null ? Math.max(0, total - paid) : null },
       res: { current: cabin ? String(cabin.res_number || '') : '', next: String(read.bookingId), action: resAction },
       email: { current: cabin ? String(cabin.email || '') : '', next: read.leadEmail || '', action: emailAction },
@@ -141,6 +141,12 @@ export async function handleConfirmationApply(request, env, url) {
   if (!want.size) return json({ error: 'No cabin was chosen.' }, 400);
   const cabins = await listCabins(env.DB, {});
   const plan = planRooms(read, cabins);
+  // "7326:Current,7327:New": whether each cabin's guests are current Drifters or new ones. Anything else is ignored.
+  const drifters = {};
+  for (const pair of String(url.searchParams.get('drifters') || '').split(',')) {
+    const [num, val] = pair.split(':').map((x) => (x || '').trim());
+    if (num && (val === 'Current' || val === 'New')) drifters[num] = val;
+  }
   const doing = plan.filter((p) => want.has(String(p.cabin_number)) && p.cabin_id && p.state !== 'cancelled' && p.state !== 'not_found');
   if (!doing.length) return json({ error: 'None of the chosen cabins can be updated.' }, 400);
   // Keep the PDF first, so a cabin never says "paid" with no document behind it when storage is on.
@@ -160,6 +166,7 @@ export async function handleConfirmationApply(request, env, url) {
   for (const p of doing) {
     const fields = { total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, paid_as_of: today(), paid_full: 0, res_number: p.res.next };
     if (p.email.action === 'fill') fields.email = p.email.next;
+    if (drifters[String(p.cabin_number)]) fields.drifter = drifters[String(p.cabin_number)];
     await updateCabin(env.DB, p.cabin_id, fields);
     if (key) await insertCabinFile(env.DB, { id: crypto.randomUUID(), cabin_id: p.cabin_id, booking_id: String(read.bookingId), r2_key: key, filename, size: got.buf.byteLength, uploaded_by: admin.email, uploaded_at: now, total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, due_cents: p.next.due_cents });
     applied.push(String(p.cabin_number));
