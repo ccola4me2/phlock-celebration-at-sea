@@ -205,7 +205,7 @@ const CSS = `
   .shop-hero h1 { margin:.3rem 0 .5rem; }
   .shop-hero p { color:var(--ink-soft); max-width:620px; margin:.3rem auto; }
   .shop-raised { display:inline-block; margin-top:.8rem; background:#fbf6e6; border:1px solid #e0cf99; border-radius:999px; padding:.45rem 1.1rem; font-weight:700; color:var(--navy-900); }
-  .shop-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1.2rem; }
+  .shop-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:1.2rem; }
   .shop-card { background:#fff; border-radius:14px; box-shadow:var(--shadow-md); overflow:hidden; display:flex; flex-direction:column; }
   .shop-card .ph { background:#f1ece0; height:240px; display:flex; align-items:center; justify-content:center; color:#8a6d1f; font-weight:700; letter-spacing:.08em; text-transform:uppercase; font-size:.8rem; }
   .shop-card .ph img { max-height:220px; max-width:90%; object-fit:contain; border-radius:8px; }
