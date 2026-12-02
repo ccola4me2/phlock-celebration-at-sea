@@ -5,3 +5,15 @@ Disallow: /api/
 Disallow: /drifters
 
 Sitemap: https://parrotheadscruise.com/sitemap.xml
+
+# Facebook and Instagram read the link preview of the Dive Bar sign-in page (title and picture only). The pages behind
+# the sign-in stay private. Everything else stays closed to them, same as for other crawlers.
+User-agent: facebookexternalhit
+Allow: /drifters
+Disallow: /admin/
+Disallow: /api/
+
+User-agent: meta-externalagent
+Allow: /drifters
+Disallow: /admin/
+Disallow: /api/
