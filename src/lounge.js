@@ -391,6 +391,7 @@ function head(title) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>${esc(title)} | International Parrothead Day Cruise 2027</title>
 <meta name="robots" content="noindex, nofollow">
+<meta property="og:type" content="website"><meta property="og:site_name" content="The Drifters Dive Bar"><meta property="og:title" content="${esc(title)} | International Parrothead Day Cruise 2027"><meta property="og:description" content="News, sales, excursions and the Drifters Shop for booked Drifters. Log in with your last name and reservation number."><meta property="og:url" content="${SITE}/drifters"><meta property="og:image" content="${SITE}/assets/img/og-dive-bar.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="/assets/img/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Great+Vibes&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
