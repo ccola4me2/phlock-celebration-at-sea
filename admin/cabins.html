@@ -375,6 +375,14 @@
   // when one exists. The label shown is the button text without its leading "Sign up for the".
   var events = [];
   function evtName(e) { return (e.label || e.title || '').replace(/^sign up for (the )?/i, ''); }
+  // A check under the reservation number when the cabin has a Drifters Shop order to pick up on the ship: gold while it is
+  // waiting, green once everything has been handed over. Hover for what is waiting.
+  function shopCheck(c) {
+    var p = c.shop_pickup;
+    if (!p) return '';
+    var done = p.handed >= p.orders;
+    return '<div title="' + esc(p.items.join(', ')) + '" style="margin-top:0.25rem;"><span style="display:inline-block;white-space:nowrap;font-size:0.72rem;font-weight:700;letter-spacing:0.02em;padding:0.15em 0.65em;border-radius:999px;border:1px solid ' + (done ? '#a9d6b5' : '#e0cf99') + ';background:' + (done ? '#e9f6ec' : '#fbf0cf') + ';color:' + (done ? '#1d7a3a' : '#7a5f12') + ';">&#10003; ' + (done ? 'Shop: picked up' : 'Shop pickup') + '</span></div>';
+  }
   function evtCell(c) {
     var s = c.signups || {};
     if (c.status === 'available') return '';
@@ -420,7 +428,7 @@
         '<td>' + (c.status === 'available' ? '<span class="a-badge-avail">Available</span> ' : '') + '<strong>' + esc(c.name) + '</strong></td>' +
         '<td style="white-space:nowrap;">' + esc(c.cabin_number) + '</td>' +
         '<td>' + esc(c.cabin_type) + '</td>' +
-        '<td>' + esc(c.res_number) + '</td>' +
+        '<td>' + esc(c.res_number) + shopCheck(c) + '</td>' +
         '<td style="font-size:0.85rem;word-break:break-all;">' + esc(c.email) + '</td>' +
         '<td>' + esc(c.drifter) + '</td>' +
         '<td>' + (c.tc ? '<span style="background:var(--a-gold);color:var(--a-navy);font-size:0.68rem;font-weight:700;letter-spacing:0.04em;padding:0.15em 0.5em;border-radius:999px;">TC</span>' : '') + '</td>' +

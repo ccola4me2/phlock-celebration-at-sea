@@ -62,6 +62,17 @@ export function taxRates(settings) {
   return { pickup: n(settings && settings.shop_tax_pickup), ship: n(settings && settings.shop_tax_ship), onShipping: !!(settings && settings.shop_tax_on_shipping === '1') };
 }
 
+// The states (and DC) a shipped order can go to. The shop page offers these in a list, and the server checks against them,
+// so a typo in the state can never decide whether sales tax is charged.
+export const US_STATES = [['AL', 'Alabama'], ['AK', 'Alaska'], ['AZ', 'Arizona'], ['AR', 'Arkansas'], ['CA', 'California'], ['CO', 'Colorado'], ['CT', 'Connecticut'], ['DE', 'Delaware'], ['DC', 'District of Columbia'], ['FL', 'Florida'], ['GA', 'Georgia'], ['HI', 'Hawaii'], ['ID', 'Idaho'], ['IL', 'Illinois'], ['IN', 'Indiana'], ['IA', 'Iowa'], ['KS', 'Kansas'], ['KY', 'Kentucky'], ['LA', 'Louisiana'], ['ME', 'Maine'], ['MD', 'Maryland'], ['MA', 'Massachusetts'], ['MI', 'Michigan'], ['MN', 'Minnesota'], ['MS', 'Mississippi'], ['MO', 'Missouri'], ['MT', 'Montana'], ['NE', 'Nebraska'], ['NV', 'Nevada'], ['NH', 'New Hampshire'], ['NJ', 'New Jersey'], ['NM', 'New Mexico'], ['NY', 'New York'], ['NC', 'North Carolina'], ['ND', 'North Dakota'], ['OH', 'Ohio'], ['OK', 'Oklahoma'], ['OR', 'Oregon'], ['PA', 'Pennsylvania'], ['RI', 'Rhode Island'], ['SC', 'South Carolina'], ['SD', 'South Dakota'], ['TN', 'Tennessee'], ['TX', 'Texas'], ['UT', 'Utah'], ['VT', 'Vermont'], ['VA', 'Virginia'], ['WA', 'Washington'], ['WV', 'West Virginia'], ['WI', 'Wisconsin'], ['WY', 'Wyoming']];
+
+/** A state as typed or chosen ("fl", "Florida") to its two letter code, or '' when it is not one of ours. */
+export function stateCode(v) {
+  const t = String(v || '').trim().toLowerCase();
+  const hit = US_STATES.find(([c, n]) => c.toLowerCase() === t || n.toLowerCase() === t);
+  return hit ? hit[0] : '';
+}
+
 export const isFlorida = (state) => /^(fl|fla\.?|florida)$/i.test(String(state || '').trim());
 
 /** Sales tax in cents on an order: the items, plus the shipping and handling when that is switched on. */
@@ -143,8 +154,8 @@ export async function shopReserve(env, cabin, body) {
   let shipTo = null;
   if (delivery === 'ship') {
     const a = (body && body.address) || {};
-    const addr = { name: clip(a.name, 80), line1: clip(a.line1, 100), line2: clip(a.line2, 100), city: clip(a.city, 60), state: clip(a.state, 30), postal_code: clip(a.postal_code, 12), country: 'US' };
-    if (!addr.name || !addr.line1 || !addr.city || !addr.state || !addr.postal_code) return { status: 400, body: { error: 'bad_address' } };
+    const addr = { name: clip(a.name, 80), line1: clip(a.line1, 100), line2: clip(a.line2, 100), city: clip(a.city, 60), state: stateCode(a.state), postal_code: clip(a.postal_code, 12), country: 'US' };
+    if (!addr.name || !addr.line1 || !addr.city || !addr.state || !/^\d{5}(-\d{4})?$/.test(addr.postal_code)) return { status: 400, body: { error: 'bad_address' } };
     shipTo = JSON.stringify(addr);
     const c = shippingCents(parseShipping(settings.shop_shipping), priced.count);
     if (c !== null) shipping = c;

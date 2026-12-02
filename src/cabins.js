@@ -2,7 +2,7 @@
 // Google Doc). List/save/delete plus a bulk paste-import.
 
 import { requireAdmin } from './auth.js';
-import { ensureSchema, listSignupEvents, insertCabin, listCabins, listCabinNumbers, updateCabin, updateCabinsByNumber, deleteCabin, setStatusForUnnamed, renameCabinType, listAllCabinFiles } from './db.js';
+import { ensureSchema, listSignupEvents, insertCabin, listCabins, listCabinNumbers, updateCabin, updateCabinsByNumber, deleteCabin, setStatusForUnnamed, renameCabinType, listAllCabinFiles, listShopOrders } from './db.js';
 import { json } from './util.js';
 import { removeCabinFiles } from './cabinpay.js';
 
@@ -161,6 +161,21 @@ export async function handleListCabins(request, env, url) {
     for (const c of cabins) c.files = by.get(c.id) || [];
   } catch {
     for (const c of cabins) c.files = [];
+  }
+  // Shop orders to pick up on the ship (reserved or paid, not canceled): a check on the cabin, and what is waiting for them.
+  try {
+    const orders = (await listShopOrders(env.DB, { active: true })).filter((o) => o.delivery === 'pickup');
+    const by = new Map();
+    for (const o of orders) {
+      if (!by.has(o.cabin_id)) by.set(o.cabin_id, { orders: 0, handed: 0, items: [] });
+      const g = by.get(o.cabin_id);
+      g.orders += 1;
+      if (o.handed_out_at) g.handed += 1;
+      try { for (const l of JSON.parse(o.items || '[]')) g.items.push(`${l.qty} x ${l.name}`); } catch { /* an unreadable order still counts */ }
+    }
+    for (const c of cabins) c.shop_pickup = by.get(c.id) || null;
+  } catch {
+    for (const c of cabins) c.shop_pickup = null;
   }
   return json({ cabins, events });
 }

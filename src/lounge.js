@@ -54,7 +54,7 @@ import {
   listShopOrders,
 } from './db.js';
 import { christenPirate, previewPirate } from './pirates.js';
-import { shopCheckout, shopReserve, shopCancel, shopMode, parseShipping, optionList, taxRates } from './shop.js';
+import { shopCheckout, shopReserve, shopCancel, shopMode, parseShipping, optionList, taxRates, US_STATES } from './shop.js';
 import { money, stripeMode } from './stripe.js';
 import { json, parseCookies, randomToken, sha256Hex, testAddress } from './util.js';
 
@@ -243,6 +243,7 @@ const CSS = `
   .shop-cart .how label.sel { background:#fffbea; border-color:var(--gold); }
   .shop-cart .how label.off { opacity:.55; cursor:not-allowed; }
   .shop-cart .how small { display:block; font-weight:400; color:var(--ink-soft); }
+  .shop-cart #addr select { box-sizing:border-box; width:100%; padding:.6rem .7rem; font:inherit; border:1px solid #cdbf93; border-radius:8px; background:#fff; }
   .shop-cart #addr input { box-sizing:border-box; width:100%; padding:.6rem .7rem; font:inherit; border:1px solid #cdbf93; border-radius:8px; background:#fff; }
   .shop-cart textarea { width:100%; box-sizing:border-box; padding:.7rem .8rem; font:inherit; border:1px solid #cdbf93; border-radius:8px; background:#fff; }
   .shop-note { font-size:.82rem; color:var(--ink-soft); margin:.6rem 0 0; }
@@ -1303,8 +1304,8 @@ function shopPage(whoName, pass, c) {
         <input id="aLine1" autocomplete="address-line1" maxlength="100" placeholder="Street address" style="grid-column:1/-1;">
         <input id="aLine2" autocomplete="address-line2" maxlength="100" placeholder="Apartment, suite (optional)" style="grid-column:1/-1;">
         <input id="aCity" autocomplete="address-level2" maxlength="60" placeholder="City">
-        <input id="aState" autocomplete="address-level1" maxlength="30" placeholder="State">
-        <input id="aZip" autocomplete="postal-code" maxlength="12" placeholder="ZIP code">
+        <select id="aState" autocomplete="address-level1" aria-label="State"><option value="">State</option>${US_STATES.map(([c, n]) => `<option value="${c}">${n}</option>`).join('')}</select>
+        <input id="aZip" autocomplete="postal-code" inputmode="numeric" maxlength="10" placeholder="ZIP code">
       </div></div>` : ''}
     <label for="cartNote" style="display:block;font-weight:600;font-size:.9rem;margin:.6rem 0 .3rem;">Anything we should know? (optional)</label>
     <textarea id="cartNote" rows="2" maxlength="300" placeholder="Names, questions"></textarea>
@@ -1360,7 +1361,7 @@ if(box.querySelector('.chip.sz')){var sz=box.querySelector('.chip.sz.on');if(!sz
 var c=CART[key]||(CART[key]={n:name,p:it.p,v:0});if(c.v>=10){msg('That is the most we can take in one order.',true);return;}c.v+=1;
 msg('Added. You have '+c.v+' of this in your order.');render();};
 });
-if($('aState'))$('aState').addEventListener('input',render);
+if($('aState')){$('aState').addEventListener('input',render);$('aState').addEventListener('change',render);}
 if($('barGo'))$('barGo').onclick=function(){$('cart').scrollIntoView({behavior:'smooth',block:'start'});};
 $('payBtn').onclick=function(){if(busy)return;var s=state();if(!s.n)return;
 var body={items:s.q,delivery:dlv(),note:$('cartNote').value,s:PASS};
