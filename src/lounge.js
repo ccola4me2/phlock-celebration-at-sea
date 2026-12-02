@@ -642,7 +642,7 @@ function loungePage(who, settings, posts, events, dates, links, pass, extra) {
   </div>
   ${pinned}
 </div></section>
-${settings.shop_open === '1' ? `<section style="padding-bottom:0;"><div class="container"><div class="lg-give"><p>The Drifters Shop<small>Pre-order Drifters and Cruising for Change shirts, koozies and keycard holders${settings.shop_orderby ? ' by ' + esc(settings.shop_orderby) : ''}. Pick up on the ship.</small></p><span><a class="btn btn-gold" href="/drifters/shop${pass ? '?s=' + encodeURIComponent(pass) : ''}">Open the shop</a></span></div></div></section>` : ''}
+${settings.shop_open === '1' ? `<section style="padding-bottom:0;"><div class="container"><div class="lg-give"><p>The Drifters Shop<small>Pre-order Drifters and Cruising for Change shirts, koozies and keycard holders${settings.shop_orderby ? ' by ' + esc(settings.shop_orderby) : ''}. Pick up on the ship or have it shipped to you.</small></p><span><a class="btn btn-gold" href="/drifters/shop${pass ? '?s=' + encodeURIComponent(pass) : ''}">Open the shop</a></span></div></div></section>` : ''}
 ${linkNote}
 ${bottleBanner(extra && extra.drawing, pass)}
 ${youSection}
