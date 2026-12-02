@@ -97,6 +97,16 @@ export default {
     if (path.startsWith('/go/')) return handleShortLink(request, env, ctx, url);
 
     // The Drifters Lounge (private page for booked guests).
+    // /divebar is the Dive Bar's front door for link previews. robots.txt keeps search engines out of /drifters, and
+    // Facebook remembers robots.txt for a day, so a link to /drifters can show a blank card. This serves the same page
+    // from an address robots.txt does not mention, with its own address in the preview tags.
+    if (path === '/divebar' || path === '/divebar/') {
+      const res = await handleLounge(request, env, new URL('/drifters' + url.search, url.origin));
+      const type = res.headers.get('Content-Type') || '';
+      if (!type.includes('text/html')) return res;
+      const text = (await res.text()).replace('<meta property="og:url" content="https://parrotheadscruise.com/drifters">', '<meta property="og:url" content="https://parrotheadscruise.com/divebar">');
+      return new Response(text, { status: res.status, headers: res.headers });
+    }
     if (path === '/drifters' || path.startsWith('/drifters/')) return handleLounge(request, env, url);
 
     // The Drifters Shop admin.
