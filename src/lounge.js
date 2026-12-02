@@ -215,18 +215,22 @@ const CSS = `
   .shop-card .by { font-size:.85rem; color:var(--ink-soft); font-style:italic; }
   .shop-card .give { font-size:.85rem; color:#1d5d33; background:#e9f6ec; border-radius:6px; padding:.3rem .55rem; align-self:flex-start; font-weight:600; }
   .shop-card .bl { font-size:.88rem; color:var(--ink-soft); }
-  .shop-card .sizes { margin-top:auto; padding-top:.7rem; border-top:1px solid #eee; }
-  .shop-card .sizes-h { display:block; font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; color:#8a6d1f; font-weight:700; margin-bottom:.5rem; }
-  .shop-card .sizes-g { display:grid; grid-template-columns:repeat(2,1fr); gap:.4rem .8rem; }
-  .shop-card .sizes-cols { display:grid; gap:.2rem 1.1rem; }
-  .shop-card .sizes-sub { display:block; font-weight:700; font-size:.85rem; color:#1a3d6d; margin:0 0 .3rem; }
-  .shop-card .sz { display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.85rem; font-weight:600; margin:0; }
-  .step { display:inline-flex; align-items:center; border:1px solid #cdbf93; border-radius:8px; overflow:hidden; background:#fff; }
-  .step .stp { width:34px; height:34px; border:0; background:#fbf6e6; color:#1a3d6d; font-size:1.15rem; font-weight:700; line-height:1; cursor:pointer; padding:0; }
-  .step .stp:hover { background:#f3e8c4; }
-  .step .stp:focus-visible { outline:2px solid var(--gold); outline-offset:-2px; }
-  .step .sq { width:34px; height:34px; box-sizing:border-box; border:0; padding:0; text-align:center; font:inherit; font-weight:700; color:#8a6d1f; background:#fff; }
-  .step .sq.on { color:#081627; background:#fffbea; }
+  .shop-card .chooser { margin-top:auto; padding-top:.8rem; border-top:1px solid #eee; display:grid; gap:.65rem; }
+  .chooser .seg, .chooser .chips { display:flex; flex-wrap:wrap; gap:.4rem; }
+  .chip { border:1px solid #cdbf93; background:#fff; color:#1a3d6d; border-radius:999px; padding:.42rem .9rem; font:inherit; font-weight:600; font-size:.9rem; line-height:1.2; cursor:pointer; }
+  .chip[hidden] { display:none; }
+  .chip:hover { background:#fbf6e6; }
+  .chip.on { background:#1a3d6d; border-color:#1a3d6d; color:#fff; }
+  .chooser .chips .chip { min-width:52px; }
+  .chooser .addrow { display:flex; align-items:center; gap:.8rem; flex-wrap:wrap; }
+  .chooser .add { padding:.65rem 1.3rem; font-size:.85rem; }
+  .addmsg { font-size:.88rem; color:#1d5d33; font-weight:600; }
+  .addmsg.err { color:#a02a1c; }
+  .shop-cart .line .lq { display:inline-flex; align-items:center; gap:.55rem; }
+  .shop-cart .line .stp { width:28px; height:28px; border:1px solid #cdbf93; border-radius:6px; background:#fbf6e6; color:#1a3d6d; font-weight:700; font-size:1rem; line-height:1; cursor:pointer; padding:0; }
+  #bar { position:fixed; left:0; right:0; bottom:0; z-index:50; background:#081627; color:#fff; padding:.7rem 1rem; display:flex; gap:1rem; align-items:center; justify-content:center; box-shadow:0 -4px 18px rgba(0,0,0,.25); }
+  #bar[hidden] { display:none; }
+  #bar .btn { padding:.55rem 1.2rem; font-size:.8rem; }
   .shop-card .qtyrow { display:flex; align-items:center; justify-content:space-between; margin-top:auto; padding-top:.7rem; border-top:1px solid #eee; }
   .shop-card .qtyrow label { font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; color:#8a6d1f; font-weight:700; }
   .shop-card select { width:72px; padding:.5rem; text-align:center; border:1px solid #cdbf93; border-radius:8px; font:inherit; background:#fff; }
@@ -1229,29 +1233,23 @@ export async function handleLounge(request, env, url) {
 }
 
 // ---- the Drifters Shop ----
-// A quantity box that is a minus button, the number and a plus button (no drop-down). The number is what the shop reads.
-function stepper(id, key, name, cents, label) {
-  return `<span class="step"><button type="button" class="stp" data-d="-1" aria-label="One fewer ${esc(label)}">&minus;</button><input class="sq" id="${id}" type="text" inputmode="numeric" value="0" readonly aria-label="${esc(label)} quantity" data-key="${esc(key)}" data-n="${esc(name)}" data-p="${cents}"><button type="button" class="stp" data-d="1" aria-label="One more ${esc(label)}">+</button></span>`;
-}
-
-// An item with choices as a grid of quantity boxes. "Men's S" and "Women's S" style choices are laid out as two columns
-// (Men's, Women's) with short labels; anything else is one plain grid.
-function sizeGrid(it) {
+// What a guest taps to put something in the order: pick Men's or Women's, pick a size, tap "Add to order". An item with no
+// sizes is just the button. The order itself (with plus and minus) is the "Your order" panel below the items.
+function chooser(it) {
   const opts = optionList(it.options);
-  const sel = (o, i, label) => `<div class="sz"><span>${esc(label)}</span>${stepper(`q-${esc(it.id)}-${i}`, `${it.id}|${o}`, `${it.name} (${o})`, it.price_cents, `${it.name} ${o}`)}</div>`;
   const groups = [];
-  opts.forEach((o, i) => {
+  opts.forEach((o) => {
     const sp = o.indexOf(' ');
     const g = sp > 0 ? o.slice(0, sp) : '';
     let grp = groups.find((x) => x.g === g);
     if (!grp) { grp = { g, rows: [] }; groups.push(grp); }
-    grp.rows.push({ o, i, label: g && sp > 0 ? o.slice(sp + 1) : o });
+    grp.rows.push({ o, g, label: g && sp > 0 ? o.slice(sp + 1) : o });
   });
-  const two = groups.length >= 2 && groups.length <= 3 && groups.every((x) => x.g);
-  const body = two
-    ? `<div class="sizes-cols" style="grid-template-columns:repeat(${groups.length},1fr)">${groups.map((x) => `<div><span class="sizes-sub">${esc(x.g)}</span>${x.rows.map((r) => sel(r.o, r.i, r.label)).join('')}</div>`).join('')}</div>`
-    : `<div class="sizes-g">${opts.map((o, i) => sel(o, i, o)).join('')}</div>`;
-  return `<div class="sizes"><span class="sizes-h">How many of each size?</span>${body}</div>`;
+  const seg = groups.length >= 2 && groups.length <= 3 && groups.every((x) => x.g);
+  const segHtml = seg ? `<div class="seg" role="group" aria-label="Fit">${groups.map((x, i) => `<button type="button" class="chip g${i === 0 ? ' on' : ''}" data-g="${esc(x.g)}">${esc(x.g)}</button>`).join('')}</div>` : '';
+  const flat = seg ? [].concat(...groups.map((x) => x.rows)) : opts.map((o) => ({ o, g: '', label: o }));
+  const sizes = opts.length ? `<div class="chips" role="group" aria-label="Size">${flat.map((r) => `<button type="button" class="chip sz" data-o="${esc(r.o)}" data-g="${esc(r.g)}"${seg && r.g !== groups[0].g ? ' hidden' : ''}>${esc(r.label)}</button>`).join('')}</div>` : '';
+  return `<div class="chooser" data-item="${esc(it.id)}">${segHtml}${sizes}<div class="addrow"><button type="button" class="btn btn-gold add">Add to order</button><span class="addmsg" role="status"></span></div></div>`;
 }
 
 function shopPage(whoName, pass, c) {
@@ -1286,9 +1284,7 @@ function shopPage(whoName, pass, c) {
       ${it.maker ? `<span class="by">Handmade by ${esc(it.maker)}</span>` : ''}
       ${!pre && it.charity_cents > 0 ? `<span class="give">${esc(money(it.charity_cents))} goes to Cruising for Change</span>` : ''}
       ${it.blurb ? `<span class="bl">${esc(it.blurb)}</span>` : ''}
-      ${live ? (optionList(it.options).length
-        ? sizeGrid(it)
-        : `<div class="qtyrow"><label for="q-${esc(it.id)}">Qty</label>${stepper(`q-${esc(it.id)}`, it.id, it.name, it.price_cents, it.name)}</div>`) : ''}
+      ${live ? chooser(it) : ''}
     </div></div>`).join('')
     : '<p style="text-align:center;grid-column:1/-1;">Items are on the way. Check back soon.</p>';
   const shipOk = tiers.length > 0;
@@ -1315,7 +1311,7 @@ function shopPage(whoName, pass, c) {
     <div class="row" style="display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;margin-top:1rem;"><button class="btn btn-gold" id="payBtn" type="button" disabled>${pre ? 'Reserve my order' : 'Pay with card'}</button></div>
     <div class="msg" id="cartMsg" role="status" hidden style="margin-top:.7rem;font-size:.92rem;color:#a02a1c;"></div>
     <p class="shop-note">${pre ? 'Nothing is charged today. ' + esc(payNote) + ' You can cancel a reservation here any time before you pick it up.' : 'You pay on a secure page run by Stripe. We never see your card number.'}${c.settings.shop_orderby ? ' Handmade items take time, so please order by ' + esc(c.settings.shop_orderby) + '.' : ''}</p>
-  </div>` : '';
+  </div><div id="bar" hidden><span id="barTxt"></span><button class="btn btn-gold" type="button" id="barGo">Review order</button></div>` : '';
   const orders = c.orders.length
     ? `<div class="shop-orders"><h2 style="font-size:1.2rem;">Your orders</h2>${c.orders.map((o) => {
         let lines = [];
@@ -1334,25 +1330,38 @@ function dlv(){return document.querySelector('input[name=dlv]:checked').value;}
 function isFL(v){return /^(fl|fla\.?|florida)$/i.test(String(v||'').trim());}
 function taxFor(d,items,ship){var r=d==='ship'?($('aState')&&isFL($('aState').value)?TAX.s:0):TAX.p;if(!r)return {c:0,r:0};var b=items+(TAX.os&&d==='ship'&&ship?ship:0);return {c:Math.round(b*r/100),r:r};}
 function shipFor(n){for(var i=0;i<TIERS.length;i++){if(n<=TIERS[i].upto)return TIERS[i].cents;}return null;}
-function state(){var q={},n=0,cents=0,lines=[];document.querySelectorAll('.sq').forEach(function(el){var v=parseInt(el.value,10)||0,p=parseInt(el.getAttribute('data-p'),10)||0;if(v>0){q[el.getAttribute('data-key')]=v;n+=v;cents+=v*p;lines.push({n:el.getAttribute('data-n'),v:v,c:v*p});}});return {q:q,n:n,cents:cents,lines:lines};}
+var CART={},KEYS=[];
+function state(){var q={},n=0,cents=0,lines=[];KEYS=[];Object.keys(CART).forEach(function(k){var c=CART[k];if(c.v>0){q[k]=c.v;n+=c.v;cents+=c.v*c.p;KEYS.push(k);lines.push({i:KEYS.length-1,n:c.n,v:c.v,c:c.v*c.p});}});return {q:q,n:n,cents:cents,lines:lines};}
 function render(){var s=state(),d=dlv(),ship=d==='ship'?shipFor(s.n):0;
 document.querySelectorAll('.how label').forEach(function(l){var r=l.querySelector('input');l.classList.toggle('sel',r.checked);});
 var h='';
-if(!s.n){h='<p class="shop-note" style="margin:0;">Pick a quantity above to start your order.</p>';}
-else{s.lines.forEach(function(l){h+='<div class="line"><span>'+l.v+' x '+esc(l.n)+'</span><span>'+money(l.c)+'</span></div>';});
+if(!s.n){h='<p class="shop-note" style="margin:0;">Tap Add to order on anything above to start your order.</p>';}
+else{s.lines.forEach(function(l){h+='<div class="line"><span>'+esc(l.n)+'</span><span class="lq"><button type="button" class="stp" data-i="'+l.i+'" data-d="-1" aria-label="One fewer">&minus;</button><b>'+l.v+'</b><button type="button" class="stp" data-i="'+l.i+'" data-d="1" aria-label="One more">+</button></span><span>'+money(l.c)+'</span></div>';});
 if(d==='ship'){h+='<div class="line"><span>Shipping and handling</span><span>'+(ship===null?(PRE?'to be confirmed':'ask Lori'):money(ship))+'</span></div>';}
 var tx=taxFor(d,s.cents,ship||0);if(tx.c){h+='<div class="line"><span>Sales tax ('+tx.r+'%)</span><span>'+money(tx.c)+'</span></div>';}
 h+='<div class="line tot"><span>Total</span><span>'+(ship===null?(PRE?money(s.cents+tx.c)+' plus shipping':'-'):money(s.cents+ship+tx.c))+'</span></div>';}
 if(PRE&&$('addr'))$('addr').hidden=d!=='ship';
 $('cartLines').innerHTML=h;
+document.querySelectorAll('#cartLines .stp').forEach(function(b){b.onclick=function(){var k=KEYS[+b.getAttribute('data-i')],c=CART[k];if(!c)return;c.v=Math.max(0,Math.min(10,c.v+(+b.getAttribute('data-d'))));if(!c.v)delete CART[k];render();};});
+if($('bar')){$('bar').hidden=!s.n;$('barTxt').textContent=s.n+' item'+(s.n===1?'':'s')+' \u00b7 '+money(s.cents);}
 var m=$('cartMsg');
 if(!PRE&&d==='ship'&&s.n&&ship===null){m.textContent='That is more items than our shipping prices cover. Please ask Lori for a shipping quote, or choose pick up.';m.hidden=false;}else{m.hidden=true;}
 var tt=taxFor(d,s.cents,ship||0).c;
 $('payBtn').textContent=PRE?(s.n?'Reserve my order ('+money(s.cents+(ship||0)+tt)+(d==='ship'&&ship===null?' plus shipping':'')+')':'Reserve my order'):(s.n&&ship!==null?'Pay '+money(s.cents+(ship||0))+' with card':'Pay with card');
 $('payBtn').disabled=busy||!s.n||(!PRE&&ship===null);}
-document.querySelectorAll('.sq,input[name=dlv]').forEach(function(e){e.addEventListener('change',function(){if(e.classList.contains('sq'))e.classList.toggle('on',(parseInt(e.value,10)||0)>0);render();});});
-document.querySelectorAll('.stp').forEach(function(b){b.addEventListener('click',function(){var i=b.parentNode.querySelector('.sq'),v=(parseInt(i.value,10)||0)+parseInt(b.getAttribute('data-d'),10);i.value=Math.max(0,Math.min(10,v));i.dispatchEvent(new Event('change'));});});
+document.querySelectorAll('input[name=dlv]').forEach(function(e){e.addEventListener('change',render);});
+function itemBy(id){for(var i=0;i<ITEMS.length;i++){if(ITEMS[i].id===id)return ITEMS[i];}return null;}
+document.querySelectorAll('.chooser').forEach(function(box){
+var msg=function(t,err){var m=box.querySelector('.addmsg');m.textContent=t;m.className='addmsg'+(err?' err':'');};
+box.querySelectorAll('.chip.g').forEach(function(g){g.onclick=function(){box.querySelectorAll('.chip.g').forEach(function(x){x.classList.toggle('on',x===g);});box.querySelectorAll('.chip.sz').forEach(function(z){z.hidden=z.getAttribute('data-g')!==g.getAttribute('data-g');z.classList.remove('on');});msg('');};});
+box.querySelectorAll('.chip.sz').forEach(function(z){z.onclick=function(){box.querySelectorAll('.chip.sz').forEach(function(x){x.classList.toggle('on',x===z);});msg('');};});
+box.querySelector('.add').onclick=function(){var it=itemBy(box.getAttribute('data-item'));if(!it)return;var key=it.id,name=it.name;
+if(box.querySelector('.chip.sz')){var sz=box.querySelector('.chip.sz.on');if(!sz){msg('Pick a size first.',true);return;}key=it.id+'|'+sz.getAttribute('data-o');name=it.name+' ('+sz.getAttribute('data-o')+')';}
+var c=CART[key]||(CART[key]={n:name,p:it.p,v:0});if(c.v>=10){msg('That is the most we can take in one order.',true);return;}c.v+=1;
+msg('Added. You have '+c.v+' of this in your order.');render();};
+});
 if($('aState'))$('aState').addEventListener('input',render);
+if($('barGo'))$('barGo').onclick=function(){$('cart').scrollIntoView({behavior:'smooth',block:'start'});};
 $('payBtn').onclick=function(){if(busy)return;var s=state();if(!s.n)return;
 var body={items:s.q,delivery:dlv(),note:$('cartNote').value,s:PASS};
 if(PRE&&body.delivery==='ship'){var a={name:$('aName').value.trim(),line1:$('aLine1').value.trim(),line2:$('aLine2').value.trim(),city:$('aCity').value.trim(),state:$('aState').value.trim(),postal_code:$('aZip').value.trim()};
