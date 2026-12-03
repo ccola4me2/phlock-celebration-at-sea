@@ -45,6 +45,24 @@
     </div>
   </div>
 
+  <div class="a-card" style="margin-bottom:1.3rem;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+      <h2 style="margin:0;font-size:1.1rem;">Activity <span id="actCount" style="font-size:0.85rem;color:var(--a-soft);font-weight:400;"></span></h2>
+      <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;">Show <select class="a-input" id="actRange" style="width:auto;"><option value="d1">last 24 hours</option><option value="d2" selected>last 2 days</option><option value="d7">last 7 days</option></select></label>
+    </div>
+    <div class="a-grid a-grid-3" style="margin:1rem 0;">
+      <div class="a-stat"><div class="num" id="actCabins">&mdash;</div><div class="lbl" id="actCabinsLbl">Cabins signed in</div></div>
+      <div class="a-stat"><div class="num" id="actSignins">&mdash;</div><div class="lbl">Sign-ins</div></div>
+      <div class="a-stat"><div class="num" id="actEver">&mdash;</div><div class="lbl">Booked cabins signed in, ever</div></div>
+    </div>
+    <p class="a-hint">A sign-in is a guest entering their last name and reservation number. A guest who is still signed in from an earlier visit and comes back does not add a new sign-in, so real visits are a little higher. Counts are cabins, not people. Test cabins are left out.</p>
+    <table class="a-table"><thead><tr><th>Cabin</th><th>Name</th><th class="num" id="actHead">Sign-ins</th><th class="num">All time</th><th>Last sign-in</th></tr></thead><tbody id="tb-act"></tbody></table>
+    <p class="a-hint" id="empty-act" hidden>Nobody has signed in during this time.</p>
+    <details style="margin-top:0.8rem;"><summary id="actNeverSum" style="cursor:pointer;font-weight:600;">Booked cabins that have never signed in</summary>
+      <p class="a-hint" id="actNever" style="margin-top:0.5rem;"></p>
+    </details>
+  </div>
+
   <div class="a-card" style="margin-bottom:1.3rem;" data-type="posts">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
       <h2 style="margin:0;font-size:1.1rem;">News &amp; newsletters</h2>
@@ -340,6 +358,33 @@
     });
   }
 
+
+  var act = null;
+  var RANGE_LBL = { d1: '24 hours', d2: '2 days', d7: '7 days' };
+  function renderActivity() {
+    if (!act) return;
+    var k = $('actRange').value;
+    var rows = (act.rows || []).filter(function (r) { return r[k] > 0; }).sort(function (a, b) { return b.last_at - a.last_at; });
+    $('actCabins').textContent = act.cabins[k];
+    $('actCabinsLbl').textContent = 'Cabins signed in, last ' + RANGE_LBL[k];
+    $('actSignins').textContent = act.signins[k];
+    $('actEver').textContent = act.cabins.ever + ' of ' + act.booked;
+    $('actCount').textContent = '';
+    $('actHead').textContent = 'Sign-ins (' + RANGE_LBL[k] + ')';
+    $('empty-act').hidden = rows.length > 0;
+    $('tb-act').innerHTML = rows.map(function (r) {
+      return '<tr><td>' + esc(r.cabin_number) + '</td><td>' + esc(r.name) + '</td><td class="num">' + r[k] + '</td><td class="num">' + r.total + '</td><td style="white-space:nowrap;">' + new Date(r.last_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '</td></tr>';
+    }).join('');
+    var never = (act.rows || []).filter(function (r) { return !r.total; });
+    $('actNeverSum').textContent = 'Booked cabins that have never signed in (' + never.length + ')';
+    $('actNever').textContent = never.length ? never.map(function (r) { return r.cabin_number + (r.name ? ' ' + r.name : ''); }).join(' · ') : 'Every booked cabin has signed in at least once.';
+  }
+  $('actRange').onchange = renderActivity;
+  async function loadActivity() {
+    try { act = await (await fetch('/api/admin/lounge/activity')).json(); if (act.error) act = null; } catch (e) { act = null; }
+    renderActivity();
+  }
+
   async function load() {
     try {
       var res = await fetch('/api/admin/lounge');
@@ -348,6 +393,7 @@
       try { var sj = await (await fetch('/api/admin/lounge/subscribers')).json(); data.subscribers = sj.subscribers || []; data.pendingGuests = sj.pending || 0; } catch (e) { data.subscribers = []; data.pendingGuests = 0; }
       renderSubs();
       renderRefs();
+      loadActivity();
       $('refPrize').value = data.settings.referral_prize || '';
       $('referralOn').checked = data.settings.referral_on !== '0';
       $('pirateOn').checked = data.settings.pirate_on !== '0';

@@ -29,6 +29,7 @@ import {
   deleteDrifterSession,
   findCabinForSignIn,
   insertLoungeSignin,
+  loungeActivity,
   listLoungeSignins,
   getCabin,
   insertSubscriber,
@@ -1712,6 +1713,10 @@ export async function handleLoungeAdmin(request, env, url) {
     const team = new Set(String(settings.draw_team_cabins || '').split(',').map((s) => s.trim()).filter(Boolean));
     const entrants = rows.map((r) => ({ cabin_id: r.cabin_id, label: wheelLabel(r.name), name: r.name || '', cabin_number: r.cabin_number || '', team: team.has(String(r.cabin_number || '').trim()) }));
     return json({ post: { id: post.id, title: post.title, mode: post.signup_mode || '', image_url: post.image_url || '' }, entrants, draw });
+  }
+
+  if (path === '/api/admin/lounge/activity' && method === 'GET') {
+    return json(await loungeActivity(env.DB));
   }
 
   if (path === '/api/admin/lounge' && method === 'GET') {

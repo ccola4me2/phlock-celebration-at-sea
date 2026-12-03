@@ -918,6 +918,41 @@ export async function listLoungeSignins(db, limit = 100) {
   return rows.results || [];
 }
 
+// Who has been in the Dive Bar. A sign-in writes two session rows with the same timestamp (the
+// cookie and the one-time link pass), so a sign-in is a distinct created_at. Test cabins (res 999...)
+// are left out. A guest who stays signed in and comes back later does not make a new sign-in.
+export async function loungeActivity(db, now = Date.now()) {
+  const DAY = 86400000;
+  const cut = (d) => now - d * DAY;
+  const [cabins, sess] = await Promise.all([
+    db
+      .prepare("SELECT id, cabin_number, name FROM cabins WHERE status <> 'available' AND COALESCE(res_number, '') NOT LIKE '999%' ORDER BY cabin_number ASC")
+      .all(),
+    db
+      .prepare(
+        `SELECT cabin_id, COUNT(DISTINCT created_at) AS total, MAX(created_at) AS last_at,
+           COUNT(DISTINCT CASE WHEN created_at >= ? THEN created_at END) AS d1,
+           COUNT(DISTINCT CASE WHEN created_at >= ? THEN created_at END) AS d2,
+           COUNT(DISTINCT CASE WHEN created_at >= ? THEN created_at END) AS d7
+         FROM drifter_sessions GROUP BY cabin_id`
+      )
+      .bind(cut(1), cut(2), cut(7))
+      .all(),
+  ]);
+  const by = new Map((sess.results || []).map((r) => [r.cabin_id, r]));
+  const rows = (cabins.results || []).map((c) => {
+    const r = by.get(c.id) || {};
+    return { cabin_number: c.cabin_number || '', name: c.name || '', total: r.total || 0, d1: r.d1 || 0, d2: r.d2 || 0, d7: r.d7 || 0, last_at: r.last_at || 0 };
+  });
+  const count = (k) => rows.filter((r) => r[k] > 0).length;
+  return {
+    booked: rows.length,
+    cabins: { d1: count('d1'), d2: count('d2'), d7: count('d7'), ever: count('total') },
+    signins: { d1: rows.reduce((a, r) => a + r.d1, 0), d2: rows.reduce((a, r) => a + r.d2, 0), d7: rows.reduce((a, r) => a + r.d7, 0) },
+    rows,
+  };
+}
+
 export function getCabin(db, id) {
   return db.prepare('SELECT * FROM cabins WHERE id = ?').bind(id).first();
 }
