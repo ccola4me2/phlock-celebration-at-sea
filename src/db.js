@@ -326,6 +326,8 @@ export async function ensureSchema(db) {
     'ALTER TABLE lounge_posts ADD COLUMN link_url TEXT',
     // Sales tax added to a shop order, in cents (worked out on the server from the rates set in Admin).
     'ALTER TABLE shop_orders ADD COLUMN tax_cents INTEGER NOT NULL DEFAULT 0',
+    // When a guest session was last used (written at most every half hour), for the Dive Bar Activity panel.
+    'ALTER TABLE drifter_sessions ADD COLUMN last_seen INTEGER',
   ];
   for (const sql of migrations) {
     try {
@@ -886,6 +888,10 @@ export function getDrifterSession(db, id) {
   return db.prepare('SELECT * FROM drifter_sessions WHERE id = ?').bind(id).first();
 }
 
+export function touchDrifterSession(db, id, now) {
+  return db.prepare('UPDATE drifter_sessions SET last_seen = ? WHERE id = ?').bind(now, id).run();
+}
+
 export function deleteDrifterSession(db, id) {
   return db.prepare('DELETE FROM drifter_sessions WHERE id = ?').bind(id).run();
 }
@@ -920,7 +926,8 @@ export async function listLoungeSignins(db, limit = 100) {
 
 // Who has been in the Dive Bar. A sign-in writes two session rows with the same timestamp (the
 // cookie and the one-time link pass), so a sign-in is a distinct created_at. Test cabins (res 999...)
-// are left out. A guest who stays signed in and comes back later does not make a new sign-in.
+// are left out. A guest who stays signed in and comes back later does not make a new sign-in, but
+// it does move last_seen (the cookie session is stamped when used), which is what "seen" counts.
 export async function loungeActivity(db, now = Date.now()) {
   const DAY = 86400000;
   const cut = (d) => now - d * DAY;
@@ -933,7 +940,8 @@ export async function loungeActivity(db, now = Date.now()) {
         `SELECT cabin_id, COUNT(DISTINCT created_at) AS total, MAX(created_at) AS last_at,
            COUNT(DISTINCT CASE WHEN created_at >= ? THEN created_at END) AS d1,
            COUNT(DISTINCT CASE WHEN created_at >= ? THEN created_at END) AS d2,
-           COUNT(DISTINCT CASE WHEN created_at >= ? THEN created_at END) AS d7
+           COUNT(DISTINCT CASE WHEN created_at >= ? THEN created_at END) AS d7,
+           MAX(COALESCE(last_seen, created_at)) AS seen_at
          FROM drifter_sessions GROUP BY cabin_id`
       )
       .bind(cut(1), cut(2), cut(7))
@@ -942,12 +950,14 @@ export async function loungeActivity(db, now = Date.now()) {
   const by = new Map((sess.results || []).map((r) => [r.cabin_id, r]));
   const rows = (cabins.results || []).map((c) => {
     const r = by.get(c.id) || {};
-    return { cabin_number: c.cabin_number || '', name: c.name || '', total: r.total || 0, d1: r.d1 || 0, d2: r.d2 || 0, d7: r.d7 || 0, last_at: r.last_at || 0 };
+    return { cabin_number: c.cabin_number || '', name: c.name || '', total: r.total || 0, d1: r.d1 || 0, d2: r.d2 || 0, d7: r.d7 || 0, last_at: r.last_at || 0, seen_at: r.seen_at || 0 };
   });
   const count = (k) => rows.filter((r) => r[k] > 0).length;
+  const seen = (d) => rows.filter((r) => r.seen_at >= cut(d)).length;
   return {
     booked: rows.length,
     cabins: { d1: count('d1'), d2: count('d2'), d7: count('d7'), ever: count('total') },
+    seen: { d1: seen(1), d2: seen(2), d7: seen(7) },
     signins: { d1: rows.reduce((a, r) => a + r.d1, 0), d2: rows.reduce((a, r) => a + r.d2, 0), d7: rows.reduce((a, r) => a + r.d7, 0) },
     rows,
   };

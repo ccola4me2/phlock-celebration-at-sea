@@ -26,6 +26,7 @@ import {
   setLoungeSetting,
   createDrifterSession,
   getDrifterSession,
+  touchDrifterSession,
   deleteDrifterSession,
   findCabinForSignIn,
   insertLoungeSignin,
@@ -142,6 +143,11 @@ async function sessionFor(env, token) {
   if (!token || !env.DB) return null;
   const sess = await getDrifterSession(env.DB, await sha256Hex(token));
   if (!sess || sess.expires_at < Date.now()) return null;
+  // Stamp the visit for the Activity panel, at most every half hour per session.
+  const now = Date.now();
+  if (!sess.last_seen || now - sess.last_seen > 1800000) {
+    try { await touchDrifterSession(env.DB, sess.id, now); } catch { /* the page matters more than the stamp */ }
+  }
   return sess;
 }
 
