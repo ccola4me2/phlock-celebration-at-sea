@@ -9,6 +9,9 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/admin.css">
 <style>
+/* The cabins list has many columns: use the width of the screen, not the 1080px the other admin pages use, and tighten the cells so the Edit and Add booking buttons stay on screen. */
+.a-wrap { max-width: 1600px; }
+#cabinsTable th, #cabinsTable td { padding: .55em .45em; }
 .pay-chips { display:flex; gap:.7rem; flex-wrap:wrap; margin:0 0 1rem; }
 .pay-chip { background:#fff; border:1px solid var(--a-line, #e3e0d6); border-radius:12px; padding:.65rem 1rem; min-width:140px; }
 .pay-chip b { display:block; font-size:1.45rem; line-height:1.15; }
