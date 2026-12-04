@@ -348,7 +348,7 @@
       var it = { file: f, reading: true, picked: [], drifter: [], note: [] };
       upItems.push(it); renderUp();
       try {
-        var res = await fetch('/api/admin/cabins/confirmation/read', { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: f });
+        var res = await fetch('/api/admin/cabins/confirmation/read?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: f });
         var d = await res.json().catch(function () { return {}; });
         if (!res.ok) it.error = d.error || 'That file could not be read.';
         else { it.read = d; it.picked = d.rooms.map(function (r) { return r.state === 'ok' && !!r.cabin_id; }); }

@@ -65,11 +65,15 @@ function guestsIn(block, expected, warnings) {
  * Reads the document's text. Returns { ok: false, reason } for a document that is not one of these, and otherwise
  * { ok: true, ... } with whatever was found.
  */
-export function parseMasAgentCopy(text) {
+export function parseMasAgentCopy(text, opts = {}) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
-  const bookingId = (/BOOKING ID:\s*(\d{5,})/i.exec(t) || [])[1];
+  let bookingId = (/BOOKING ID:\s*(\d{5,})/i.exec(t) || [])[1];
   const isMas = /Margaritaville at Sea|MARGARITAVILLE AT SEA|cruisemvas/i.test(t);
-  if (!bookingId && isMas && /RESERVATION SUMMARY|Total Booking Amount|Remaining (?:Balance )?Due/i.test(t)) {
+  // A copy with only the last pages has the totals but not the booking number, the stateroom or the guests. When the caller
+  // knows the booking number from somewhere else (the file's name), the totals are still read and the copy is marked partial.
+  const partial = !bookingId && isMas && /RESERVATION SUMMARY|Total Booking Amount|Remaining (?:Balance )?Due/i.test(t);
+  if (partial && opts.fileBookingId) bookingId = String(opts.fileBookingId);
+  else if (partial) {
     // The booking number, the stateroom and the guests are on the first page, so a copy saved or printed without it cannot be matched to a cabin.
     return { ok: false, reason: 'This is only the last pages of the confirmation. It has the totals, but the booking number, the cabin and the guests are on the first page. Download the whole confirmation again, starting at page 1.' };
   }
@@ -113,7 +117,7 @@ export function parseMasAgentCopy(text) {
     const cabins = (grab(/Stateroom\(s\):\s*([A-Za-z0-9, ]+?)\s+Total Guests:/) || '').split(/[ ,]+/).filter(Boolean);
     for (const c of cabins) rooms.push({ category: title(cat || ''), cabin: c, guests: [], subtotalCents: null });
   }
-  if (!rooms.length) warnings.push('No stateroom was found in it.');
+  if (!rooms.length && !partial) warnings.push('No stateroom was found in it.');
   if (guestsTotal && rooms.length === 1 && rooms[0].guests.length && rooms[0].guests.length !== guestsTotal) {
     warnings.push(`It says ${guestsTotal} guests but ${rooms[0].guests.length} names were read. Check them.`);
   }
@@ -135,10 +139,10 @@ export function parseMasAgentCopy(text) {
   const commissionCents = centsOf(grab(/Fare Commission:\s*(\$\s*[\d,.]+)/));
   if (totalCents === null) warnings.push('The booking total was not found.');
   if (paidCents === null) warnings.push('What has been paid was not found.');
-  if (!departDate) warnings.push('The sailing date was not found.');
+  if (!departDate && !partial) warnings.push('The sailing date was not found.');
 
   return {
-    ok: true, bookingId, bookingDate: isoOf(grab(/Booking Date:\s*([A-Za-z]{3,9}\.? \d{1,2}, \d{4})/)),
+    ok: true, partial, bookingId, bookingDate: isoOf(grab(/Booking Date:\s*([A-Za-z]{3,9}\.? \d{1,2}, \d{4})/)),
     cancelled: /cancel/i.test(status || ''), bookedBy, itinerary, ship, departDate, returnDate,
     totalCents, paidCents, dueCents, guestsTotal, rooms, enhancements, insuranceCents, commissionCents, warnings,
   };

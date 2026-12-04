@@ -45,7 +45,21 @@ export function leadEmailOf(text) {
 }
 
 /** The uploaded PDF, read. Returns { error, status } or { buf, read }. */
-async function readUpload(request) {
+/** The booking number in an uploaded file's name, "AGENT_54576136_Plotts.paid.pdf" as 54576136, or ''. */
+export function bookingIdFromName(name) {
+  const n = String(name || '');
+  const m = /AGENT[_ -]*(\d{5,})/i.exec(n) || /(\d{7,})/.exec(n);
+  return m ? m[1] : '';
+}
+
+/** For a copy with only the last pages: the one cabin on our list with this booking's reservation number, as a room. */
+export function partialRooms(read, cabins) {
+  const hits = cabins.filter((c) => norm(c.res_number) === norm(read.bookingId) && String(c.cabin_number || '').trim());
+  if (hits.length !== 1) return null;
+  return [{ category: hits[0].cabin_type || '', cabin: String(hits[0].cabin_number).trim(), guests: [], subtotalCents: null }];
+}
+
+async function readUpload(request, db, url) {
   const buf = await request.arrayBuffer().catch(() => null);
   if (!buf || !buf.byteLength) return { error: 'No file arrived.', status: 400 };
   if (buf.byteLength > MAX_BYTES) return { error: 'That file is larger than 10MB, which is bigger than any confirmation.', status: 400 };
@@ -56,9 +70,17 @@ async function readUpload(request) {
   if ((file.text || '').trim().length < 40) {
     return { error: file.images > 0 ? 'That PDF is only a picture of a page, such as a scan, so there is no text to read. Download the confirmation itself.' : 'Nothing could be read from that file.', status: 400 };
   }
-  const read = parseMasAgentCopy(file.text);
+  const fromName = bookingIdFromName(url && url.searchParams.get('name'));
+  const read = parseMasAgentCopy(file.text, { fileBookingId: fromName });
   if (!read.ok) return { error: read.reason, status: 400 };
   read.leadEmail = leadEmailOf(file.text);
+  if (read.partial) {
+    // Only the last pages. The cabin comes from our own list, by the reservation number in the file's name, and only when one cabin has it.
+    const rooms = partialRooms(read, await listCabins(db, {}));
+    if (!rooms) return { error: `This is only the last pages of the confirmation, and reservation ${read.bookingId} (from the file name) is not on exactly one cabin in our list. Download the whole confirmation, starting at page 1.`, status: 400 };
+    read.rooms = rooms;
+    read.warnings = [...(read.warnings || []), 'Only the last pages of the confirmation were uploaded. The cabin was matched by the reservation number in the file name, and the guests and the sailing date could not be checked. Make sure it is the right cabin before applying.'];
+  }
   if (!read.rooms.length) return { error: 'No stateroom could be found in that confirmation.', status: 400 };
   return { buf, read };
 }
@@ -121,7 +143,8 @@ export async function handleConfirmationRead(request, env) {
   const admin = await requireAdmin(request, env);
   if (!admin) return json({ error: 'unauthorized' }, 401);
   await ensureSchema(env.DB);
-  const got = await readUpload(request);
+  const url = new URL(request.url);
+  const got = await readUpload(request, env.DB, url);
   if (got.error) return json({ error: got.error }, got.status);
   const cabins = await listCabins(env.DB, {});
   const warnings = [];
@@ -133,7 +156,7 @@ export async function handleConfirmationApply(request, env, url) {
   const admin = await requireAdmin(request, env);
   if (!admin) return json({ error: 'unauthorized' }, 401);
   await ensureSchema(env.DB);
-  const got = await readUpload(request);
+  const got = await readUpload(request, env.DB, url);
   if (got.error) return json({ error: got.error }, got.status);
   const read = got.read;
   if (read.departDate && read.departDate !== SAIL_DATE) return json({ error: `This confirmation is for a sailing on ${read.departDate}, not ${SAIL_DATE}.` }, 400);
