@@ -68,7 +68,12 @@ function guestsIn(block, expected, warnings) {
 export function parseMasAgentCopy(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   const bookingId = (/BOOKING ID:\s*(\d{5,})/i.exec(t) || [])[1];
-  if (!bookingId || !/Margaritaville at Sea|MARGARITAVILLE AT SEA|cruisemvas/i.test(t)) {
+  const isMas = /Margaritaville at Sea|MARGARITAVILLE AT SEA|cruisemvas/i.test(t);
+  if (!bookingId && isMas && /RESERVATION SUMMARY|Total Booking Amount|Remaining (?:Balance )?Due/i.test(t)) {
+    // The booking number, the stateroom and the guests are on the first page, so a copy saved or printed without it cannot be matched to a cabin.
+    return { ok: false, reason: 'This is only the last pages of the confirmation. It has the totals, but the booking number, the cabin and the guests are on the first page. Download the whole confirmation again, starting at page 1.' };
+  }
+  if (!bookingId || !isMas) {
     return { ok: false, reason: 'This does not look like a Margaritaville at Sea booking confirmation.' };
   }
 
