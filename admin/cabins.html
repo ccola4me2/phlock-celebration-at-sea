@@ -20,6 +20,12 @@
   #cabinsTable td:last-child { white-space: normal !important; }
   #cabinsTable td:last-child .a-btn { display: block; margin: 0 0 .3rem; }
 }
+/* On a narrow window the Email and Notes columns fold under the name, so the list never needs a sideways scroll. */
+.narrow-only { display: none; }
+@media (max-width: 1150px) {
+  #cabinsTable th:nth-child(5), #cabinsTable td:nth-child(5), #cabinsTable th:nth-child(9), #cabinsTable td:nth-child(9) { display: none; }
+  .narrow-only { display: block; margin-top: .2rem; font-size: .76rem; font-weight: 400; color: var(--a-soft); overflow-wrap: anywhere; }
+}
 .pay-chips { display:flex; gap:.7rem; flex-wrap:wrap; margin:0 0 1rem; }
 .pay-chip { background:#fff; border:1px solid var(--a-line, #e3e0d6); border-radius:12px; padding:.65rem 1rem; min-width:140px; }
 .pay-chip b { display:block; font-size:1.45rem; line-height:1.15; }
@@ -440,7 +446,7 @@
     cabins.forEach(function (c) {
       var tr = document.createElement('tr');
       tr.innerHTML =
-        '<td>' + (c.status === 'available' ? '<span class="a-badge-avail">Available</span> ' : '') + '<strong>' + esc(c.name) + '</strong></td>' +
+        '<td>' + (c.status === 'available' ? '<span class="a-badge-avail">Available</span> ' : '') + '<strong>' + esc(c.name) + '</strong>' + ((c.email || c.notes) ? '<div class="narrow-only">' + esc(c.email || '') + (c.email && c.notes ? '<br>' : '') + esc(c.notes || '') + '</div>' : '') + '</td>' +
         '<td style="white-space:nowrap;">' + esc(c.cabin_number) + '</td>' +
         '<td>' + esc(c.cabin_type) + '</td>' +
         '<td>' + esc(c.res_number) + shopCheck(c) + '</td>' +
