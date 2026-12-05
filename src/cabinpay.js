@@ -45,6 +45,19 @@ export function leadEmailOf(text) {
 }
 
 /** The uploaded PDF, read. Returns { error, status } or { buf, read }. */
+/** "Rachael Lemos", "Arnesto Lemos", "Savanna Lemos" as "Rachael, Arnesto & Savanna Lemos"; guests with different last names are joined as they are. */
+export function nameFromGuests(guests) {
+  const g = (guests || []).map((x) => String(x || '').trim()).filter((x) => x && !/^Guest \d+$/i.test(x));
+  if (!g.length) return '';
+  const lasts = g.map((x) => x.split(/\s+/).slice(-1)[0].toLowerCase());
+  if (g.length > 1 && lasts.every((l) => l === lasts[0])) {
+    const firsts = g.map((x) => x.split(/\s+/).slice(0, -1).join(' '));
+    const last = g[0].split(/\s+/).slice(-1)[0];
+    return (firsts.length > 2 ? firsts.slice(0, -1).join(', ') + ' & ' + firsts[firsts.length - 1] : firsts.join(' & ')) + ' ' + last;
+  }
+  return g.join(' & ');
+}
+
 /** The booking number in an uploaded file's name, "AGENT_54576136_Plotts.paid.pdf" as 54576136, or ''. */
 export function bookingIdFromName(name) {
   const n = String(name || '');
@@ -108,7 +121,7 @@ export function planRooms(read, cabins) {
     if (read.cancelled) { state = 'cancelled'; warn.push('This booking says it is cancelled. Nothing is changed for a cancelled booking; check the cabin yourself.'); }
     else if (!cabin) { state = 'not_found'; warn.push(`Cabin ${room.cabin} is not on our cabin list.`); }
     else {
-      if (cabin.status === 'available') warn.push('Our list shows this cabin as Available, but the cruise line has a booking on it.');
+      if (cabin.status === 'available') warn.push('Our list shows this cabin as Available, but the cruise line has a booking on it. Applying marks it Booked' + (String(cabin.name || '').trim() ? '.' : ' and adds the guests\' names, so they can sign in to the Dive Bar.'));
       if (cabin.res_number && norm(cabin.res_number) !== norm(read.bookingId)) { state = 'res_mismatch'; resAction = 'replace'; warn.push(`Our list has reservation ${cabin.res_number} on this cabin, and this confirmation is booking ${read.bookingId}. Applying it will replace our number with the booking id.`); }
       else if (cabin.res_number) resAction = 'same';
       const have = String(cabin.email || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -192,6 +205,11 @@ export async function handleConfirmationApply(request, env, url) {
   for (const p of doing) {
     const fields = { total_cents: p.next.total_cents, paid_cents: p.next.paid_cents, paid_as_of: today(), paid_full: 0, res_number: p.res.next };
     if (p.email.action === 'fill') fields.email = p.email.next;
+    // A cabin still listed as Available, or booked with no name, is brought in: it is marked Booked and named from the confirmation,
+    // because the Dive Bar only lets in a booked cabin whose name has the guest's last name.
+    const row = cabins.find((c) => c.id === p.cabin_id);
+    if (row && row.status === 'available') fields.status = 'booked';
+    if (row && !String(row.name || '').trim() && p.guests && p.guests.length) { const nm = nameFromGuests(p.guests); if (nm) fields.name = nm; }
     if (drifters[String(p.cabin_number)]) fields.drifter = drifters[String(p.cabin_number)];
     const note = clip(notes[String(p.cabin_number)], 500);
     if (note) {
