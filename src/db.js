@@ -326,6 +326,8 @@ export async function ensureSchema(db) {
     'ALTER TABLE lounge_posts ADD COLUMN link_url TEXT',
     // Sales tax added to a shop order, in cents (worked out on the server from the rates set in Admin).
     'ALTER TABLE shop_orders ADD COLUMN tax_cents INTEGER NOT NULL DEFAULT 0',
+    // Bring a Friend: the id of the cabin that brought this booking in (set by an admin on the booking).
+    'ALTER TABLE cabins ADD COLUMN referred_by TEXT',
     // When a guest session was last used (written at most every half hour), for the Dive Bar Activity panel.
     'ALTER TABLE drifter_sessions ADD COLUMN last_seen INTEGER',
   ];
@@ -502,7 +504,7 @@ export async function listDripDue(db, now, limit = 50) {
 }
 
 // ---- cabins ----
-const CABIN_FIELDS = ['name', 'email', 'res_number', 'cabin_type', 'cabin_number', 'drifter', 'notes', 'tc', 'status', 'total_cents', 'paid_cents', 'paid_as_of', 'paid_full'];
+const CABIN_FIELDS = ['name', 'email', 'res_number', 'cabin_type', 'cabin_number', 'drifter', 'notes', 'tc', 'status', 'total_cents', 'paid_cents', 'paid_as_of', 'paid_full', 'referred_by'];
 
 export function insertCabin(db, c) {
   return db
@@ -793,8 +795,8 @@ export async function listReferralBoard(db) {
   const rows = await db
     .prepare(
       `SELECT c.id AS cabin_id, c.name, c.cabin_number, s.code, s.clicks, s.created_at,
-              (SELECT COUNT(*) FROM leads l WHERE l.campaign = s.campaign) AS signups,
-              (SELECT COUNT(*) FROM leads l WHERE l.campaign = s.campaign AND l.status = 'booked') AS booked
+              (SELECT COUNT(*) FROM leads l WHERE l.campaign = s.campaign) + (SELECT COUNT(*) FROM cabins b WHERE b.referred_by = c.id AND b.status <> 'available') AS signups,
+              (SELECT COUNT(*) FROM leads l WHERE l.campaign = s.campaign AND l.status = 'booked') + (SELECT COUNT(*) FROM cabins b WHERE b.referred_by = c.id AND b.status <> 'available') AS booked
        FROM short_links s JOIN cabins c ON s.campaign = 'ref-' || c.id
        WHERE s.medium = 'referral'
        ORDER BY booked DESC, signups DESC, s.clicks DESC, c.name ASC

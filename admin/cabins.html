@@ -152,6 +152,9 @@
       <label class="a-field"><span>Tour Conductor</span>
         <span style="display:inline-flex;align-items:center;gap:0.5em;padding-top:0.5em;"><input type="checkbox" id="e-tc"> This cabin is a TC</span>
       </label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Brought in by (Bring a Friend: the cabin that gets the credit)</span>
+        <select class="a-input" id="e-referred_by"><option value="">No one</option></select>
+      </label>
       <label class="a-field" style="grid-column:1/-1;"><span>Notes (deposit, relationship, etc.)</span><textarea class="a-input" id="e-notes" rows="3"></textarea></label>
       <div style="grid-column:1/-1;border-top:1px solid var(--a-line);padding-top:.8rem;margin-top:.2rem;"><strong>Payment</strong> <span class="a-hint">(admin only)</span></div>
       <label class="a-field"><span>Cabin total ($)</span><input class="a-input" id="e-total" inputmode="decimal" placeholder="2,182.80"></label>
@@ -446,7 +449,7 @@
     cabins.forEach(function (c) {
       var tr = document.createElement('tr');
       tr.innerHTML =
-        '<td>' + (c.status === 'available' ? '<span class="a-badge-avail">Available</span> ' : '') + '<strong>' + esc(c.name) + '</strong>' + ((c.email || c.notes) ? '<div class="narrow-only">' + esc(c.email || '') + (c.email && c.notes ? '<br>' : '') + esc(c.notes || '') + '</div>' : '') + '</td>' +
+        '<td>' + (c.status === 'available' ? '<span class="a-badge-avail">Available</span> ' : '') + '<strong>' + esc(c.name) + '</strong>' + referredLine(c) + ((c.email || c.notes) ? '<div class="narrow-only">' + esc(c.email || '') + (c.email && c.notes ? '<br>' : '') + esc(c.notes || '') + '</div>' : '') + '</td>' +
         '<td style="white-space:nowrap;">' + esc(c.cabin_number) + '</td>' +
         '<td>' + esc(c.cabin_type) + '</td>' +
         '<td>' + esc(c.res_number) + shopCheck(c) + '</td>' +
@@ -597,12 +600,23 @@
     if ($('e-paid_full').checked && String($('e-total').value).trim()) $('e-paid').value = $('e-total').value;
     editBalance();
   });
+  function refLabel(x) { return (x.cabin_number ? x.cabin_number + ' · ' : '') + (x.name || ''); }
+  function referredLine(c) {
+    if (!c.referred_by) return '';
+    var r = allCabins.filter(function (x) { return x.id === c.referred_by; })[0];
+    return r ? '<div style="font-size:.76rem;font-weight:600;color:#8a6d1f;margin-top:.15rem;">&#129309; Brought in by ' + esc(refLabel(r)) + '</div>' : '';
+  }
   function openEdit(c, book) {
     c = c || {};
     $('editTitle').textContent = book ? 'Book Cabin ' + (c.cabin_number || '') : (c.id ? 'Edit Cabin' : 'Add Cabin');
     $('e-id').value = c.id || '';
     ['name', 'email', 'cabin_number', 'cabin_type', 'res_number', 'drifter', 'notes'].forEach(function (k) { $('e-' + k).value = c[k] || ''; });
     $('e-tc').checked = !!c.tc;
+    var rsel = $('e-referred_by');
+    rsel.innerHTML = '<option value="">No one</option>' + allCabins.filter(function (x) { return x.status !== 'available' && x.id !== c.id && (x.name || '').trim(); })
+      .sort(function (a, b) { return String(a.cabin_number || '').localeCompare(String(b.cabin_number || ''), undefined, { numeric: true }); })
+      .map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(refLabel(x)) + '</option>'; }).join('');
+    rsel.value = c.referred_by || '';
     $('e-total').value = dollars(c.total_cents); $('e-paid').value = dollars(c.paid_cents); $('e-paid_full').checked = !!c.paid_full;
     payOrig = { total: $('e-total').value, paid: $('e-paid').value, full: $('e-paid_full').checked };
     editBalance();
@@ -641,6 +655,7 @@
     var body = { id: $('e-id').value || undefined };
     ['name', 'email', 'cabin_number', 'cabin_type', 'res_number', 'drifter', 'notes'].forEach(function (k) { body[k] = $('e-' + k).value; });
     body.tc = $('e-tc').checked ? 1 : 0;
+    body.referred_by = $('e-referred_by').value;
     // Payment is only sent when it was changed, so saving a name does not stamp a new "as of" date.
     if ($('e-total').value !== payOrig.total) body.total = $('e-total').value;
     if ($('e-paid').value !== payOrig.paid) body.paid = $('e-paid').value;

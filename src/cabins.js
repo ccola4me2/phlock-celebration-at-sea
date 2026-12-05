@@ -2,7 +2,7 @@
 // Google Doc). List/save/delete plus a bulk paste-import.
 
 import { requireAdmin } from './auth.js';
-import { ensureSchema, listSignupEvents, insertCabin, listCabins, listCabinNumbers, updateCabin, updateCabinsByNumber, deleteCabin, setStatusForUnnamed, renameCabinType, listAllCabinFiles, listShopOrders } from './db.js';
+import { ensureSchema, listSignupEvents, insertCabin, listCabins, listCabinNumbers, updateCabin, updateCabinsByNumber, deleteCabin, setStatusForUnnamed, renameCabinType, listAllCabinFiles, listShopOrders, getCabin, ensureReferralLink } from './db.js';
 import { json } from './util.js';
 import { removeCabinFiles } from './cabinpay.js';
 
@@ -80,6 +80,7 @@ function cabinFromBody(b, partial = false) {
   if (has('drifter')) f.drifter = normDrifter(b.drifter);
   if (has('notes')) f.notes = clip(b.notes, 2000);
   if (has('tc')) f.tc = truthy(b.tc);
+  if (b.referred_by !== undefined) f.referred_by = clip(b.referred_by, 60);
   if (b.total !== undefined) f.total_cents = moneyCents(b.total);
   if (b.paid !== undefined) f.paid_cents = moneyCents(b.paid);
   if (b.paid_full !== undefined) f.paid_full = truthy(b.paid_full);
@@ -180,6 +181,17 @@ export async function handleListCabins(request, env, url) {
   return json({ cabins, events });
 }
 
+// Bring a Friend: the cabin named as having brought this booking in must exist and cannot be the booking itself.
+// It also gets its share link made now, so it shows on the board even if nobody there has opened the Dive Bar.
+async function checkReferrer(env, selfId, f) {
+  if (!f.referred_by) { if (f.referred_by !== undefined) f.referred_by = ''; return null; }
+  if (f.referred_by === selfId) return 'A cabin cannot be credited with bringing itself.';
+  const ref = await getCabin(env.DB, f.referred_by);
+  if (!ref) return 'The cabin chosen under Brought in by is not on the list.';
+  try { await ensureReferralLink(env.DB, ref, Date.now()); } catch { /* the credit still counts */ }
+  return null;
+}
+
 export async function handleSaveCabin(request, env) {
   const admin = await requireAdmin(request, env);
   if (!admin) return json({ error: 'unauthorized' }, 401);
@@ -196,6 +208,8 @@ export async function handleSaveCabin(request, env) {
     const f = cabinFromBody(body, true);
     const bad = await finishPay(env, id, body, f);
     if (bad) return json({ error: bad }, 400);
+    const refBad = await checkReferrer(env, id, f);
+    if (refBad) return json({ error: refBad }, 400);
     await updateCabin(env.DB, id, f);
     return json({ ok: true, id });
   }
@@ -203,12 +217,14 @@ export async function handleSaveCabin(request, env) {
   const nf = cabinFromBody(body);
   const nbad = await finishPay(env, null, body, nf);
   if (nbad) return json({ error: nbad }, 400);
+  const nrefBad = await checkReferrer(env, newId, nf);
+  if (nrefBad) return json({ error: nrefBad }, 400);
   await insertCabin(
     env.DB,
     Object.assign({ id: newId, created_at: Date.now() }, CABIN_DEFAULTS, nf)
   );
   const pay = {};
-  for (const k of ['total_cents', 'paid_cents', 'paid_as_of', 'paid_full']) if (nf[k] !== undefined) pay[k] = nf[k];
+  for (const k of ['total_cents', 'paid_cents', 'paid_as_of', 'paid_full', 'referred_by']) if (nf[k] !== undefined) pay[k] = nf[k];
   if (Object.keys(pay).length) await updateCabin(env.DB, newId, pay);
   return json({ ok: true, id: newId });
 }
