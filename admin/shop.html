@@ -18,6 +18,7 @@
     <a href="/admin/cabins">Cabins</a>
     <a href="/admin/lounge">Dive Bar</a>
     <a href="/admin/shop">Shop</a>
+    <a href="/admin/donations">Gifts</a>
     <a href="/admin/links">Link Builder</a>
     <a href="/admin/reports">Reports</a>
     <a href="/" target="_blank" rel="noopener">View Site ↗</a>
@@ -161,7 +162,7 @@
     $('tbOrders').innerHTML = rows.map(function (o) {
       var test = o.mode === 'test';
       var pre = o.mode === 'preorder';
-      var status = o.status === 'canceled' ? '<span style="color:var(--a-soft);">Canceled</span>' : o.status === 'reserved' ? '<span style="color:#8a6d1f;font-weight:700;">Reserved, owes ' + money(o.total_cents) + (o.delivery === 'ship' && !o.shipping_cents ? ' plus shipping' : '') + '</span>' : o.status === 'paid' && pre ? '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>' : o.status === 'paid' ? (test ? '<span style="color:#8a6d1f;font-weight:700;">Test paid</span>' : '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>') : '<span style="color:var(--a-soft);">Waiting</span>';
+      var status = o.status === 'refunded' ? '<span style="color:#a02a1c;font-weight:700;">Refunded ' + money(o.refunded_cents) + '</span>' : o.status === 'canceled' ? '<span style="color:var(--a-soft);">Canceled</span>' : o.status === 'reserved' ? '<span style="color:#8a6d1f;font-weight:700;">Reserved, owes ' + money(o.total_cents) + (o.delivery === 'ship' && !o.shipping_cents ? ' plus shipping' : '') + '</span>' : o.status === 'paid' && pre ? '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>' : o.status === 'paid' ? (test ? '<span style="color:#8a6d1f;font-weight:700;">Test paid</span>' : '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>') : '<span style="color:var(--a-soft);">Waiting</span>';
       var lines = (o.lines || []).map(function (l) { return l.qty + ' x ' + esc(l.name); }).join('<br>');
       var deliver = o.delivery === 'ship' ? 'Ship' + (o.address && o.address.length ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + o.address.map(esc).join('<br>') + '</span>' : '') : 'Pick up on the ship';
       var act = '';

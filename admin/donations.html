@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gifts | Parrothead Day Cruise Admin</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="/assets/img/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+<div class="a-bar">
+  <a class="a-brand" href="/admin">Parrothead Admin <span>· PHC</span></a>
+  <nav class="a-nav">
+    <a href="/admin">Dashboard</a>
+    <a href="/admin/leads">Leads</a>
+    <a href="/admin/cabins">Cabins</a>
+    <a href="/admin/lounge">Dive Bar</a>
+    <a href="/admin/shop">Shop</a>
+    <a href="/admin/donations">Gifts</a>
+    <a href="/admin/links">Link Builder</a>
+    <a href="/admin/reports">Reports</a>
+    <a href="/" target="_blank" rel="noopener">View Site ↗</a>
+  </nav>
+  <div class="a-who" id="aWho"></div>
+</div>
+
+<div class="a-wrap">
+  <h1 class="a-h1">Gifts to Cruising for Change</h1>
+  <p class="a-lede">Gifts made on the Donate page, paid through Stripe. A gift shows as paid once Stripe confirms it.</p>
+
+  <div class="a-card" id="stripeCard" style="margin-bottom:1.3rem;">
+    <h2 style="margin:0 0 0.4rem;font-size:1.1rem;">Stripe</h2>
+    <p class="a-hint" id="stripeLine">Checking...</p>
+  </div>
+
+  <div class="a-grid a-grid-2" style="margin-bottom:1.3rem;">
+    <div class="a-card"><div class="a-hint">Received (real gifts)</div><div id="liveTotal" style="font-size:1.8rem;font-weight:700;">$0.00</div><div class="a-hint" id="liveSub"></div></div>
+    <div class="a-card"><div class="a-hint">Test gifts (not real money)</div><div id="testTotal" style="font-size:1.8rem;font-weight:700;">$0.00</div><div class="a-hint" id="testSub"></div></div>
+  </div>
+
+  <div class="a-card" style="overflow-x:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:0.6rem;">
+      <h2 style="margin:0;font-size:1.1rem;">All gifts</h2>
+      <a class="a-btn a-btn-ghost" href="/api/admin/donations?format=csv" download>Download CSV</a>
+    </div>
+    <table class="a-table">
+      <thead><tr><th>Date</th><th>Name</th><th>Email</th><th class="num">Gift</th><th class="num">Card fee covered</th><th>Status</th><th>Note</th></tr></thead>
+      <tbody id="tb"></tbody>
+    </table>
+    <p class="a-hint" id="empty" hidden style="padding:1rem;">No gifts yet.</p>
+  </div>
+</div>
+
+<script src="/js/admin.js"></script>
+<script>
+(async function () {
+  var user = await window.PHCAdmin;
+  if (!user) return;
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function money(c) { c = Math.round(Number(c) || 0); return '$' + Math.floor(Math.abs(c) / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + String(Math.abs(c) % 100).padStart(2, '0'); }
+  var res = await fetch('/api/admin/donations');
+  var d = await res.json().catch(function () { return {}; });
+  if (!res.ok) { $('stripeLine').textContent = 'Could not load the gifts list.'; return; }
+  var s = d.stripe || {};
+  var line;
+  if (!s.configured) line = 'Not connected yet. Online giving shows "coming soon" on the Donate page until the Stripe secret key is added in the Cloudflare dashboard.';
+  else line = (s.mode === 'live' ? 'Connected in LIVE mode: real money.' : 'Connected in TEST mode: no real money moves. Use card 4242 4242 4242 4242.') + (s.webhook ? ' Payment notices are on.' : ' Payment notices are NOT set up: gifts will stay "waiting" until the webhook secret is added.');
+  $('stripeLine').textContent = line;
+  var t = d.totals || {};
+  $('liveTotal').textContent = money(t.live_cents);
+  $('liveSub').textContent = (t.live_count || 0) + ' gift' + (t.live_count === 1 ? '' : 's') + (t.live_fee_cents ? ', plus ' + money(t.live_fee_cents) + ' donors added for card fees' : '');
+  $('testTotal').textContent = money(t.test_cents);
+  $('testSub').textContent = (t.test_count || 0) + ' test gift' + (t.test_count === 1 ? '' : 's') + (t.pending ? ' · ' + t.pending + ' started but not paid' : '');
+  var rows = d.donations || [];
+  $('empty').hidden = rows.length > 0;
+  $('tb').innerHTML = rows.map(function (r) {
+    var part = r.refunded_cents && r.status === 'paid' ? '<br><span style="color:#a02a1c;font-size:0.8rem;">' + money(r.refunded_cents) + ' refunded</span>' : '';
+    var status = r.status === 'refunded' ? '<span style="color:#a02a1c;font-weight:700;">Refunded ' + money(r.refunded_cents) + '</span>' : r.status === 'paid' ? (r.mode === 'live' ? '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>' : '<span style="color:#8a6d1f;font-weight:700;">Test paid</span>') : '<span style="color:var(--a-soft);">Waiting</span>';
+    status += part;
+    return '<tr><td style="white-space:nowrap;">' + new Date(r.created_at).toLocaleString() + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.email) + '</td><td class="num"><strong>' + money(r.amount_cents) + '</strong></td><td class="num">' + (r.fee_cents ? money(r.fee_cents) : '') + '</td><td>' + status + '</td><td>' + esc(r.note) + '</td></tr>';
+  }).join('');
+})();
+</script>
+</body>
+</html>

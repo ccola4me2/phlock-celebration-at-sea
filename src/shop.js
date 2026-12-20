@@ -11,7 +11,7 @@
 
 import { json } from './util.js';
 import { requireAdmin } from './auth.js';
-import { createCheckoutSession, money, sendMail, list, esc, clip, stripeMode } from './stripe.js';
+import { createCheckoutSession, money, sendMail, list, esc, clip, stripeMode, paymentIntentId } from './stripe.js';
 import {
   ensureSchema,
   getLoungeSettings,
@@ -138,6 +138,14 @@ export function priceOrder(items, qtys, delivery, tiers) {
 // money is collected another way (the admin ticks "Paid" when it is). Pick up on the ship is the only choice.
 export const shopMode = (settings) => (settings && settings.shop_mode === 'pay' ? 'pay' : 'preorder');
 
+/** A shipping address as typed, cleaned up, or null when something needed is missing (United States only). */
+export function cleanAddress(a) {
+  const x = a || {};
+  const addr = { name: clip(x.name, 80), line1: clip(x.line1, 100), line2: clip(x.line2, 100), city: clip(x.city, 60), state: stateCode(x.state), postal_code: clip(x.postal_code, 12), country: 'US' };
+  if (!addr.name || !addr.line1 || !addr.city || !addr.state || !/^\d{5}(-\d{4})?$/.test(addr.postal_code)) return null;
+  return addr;
+}
+
 export async function shopReserve(env, cabin, body) {
   await ensureSchema(env.DB);
   const settings = await getLoungeSettings(env.DB);
@@ -153,9 +161,8 @@ export async function shopReserve(env, cabin, body) {
   let shipping = 0;
   let shipTo = null;
   if (delivery === 'ship') {
-    const a = (body && body.address) || {};
-    const addr = { name: clip(a.name, 80), line1: clip(a.line1, 100), line2: clip(a.line2, 100), city: clip(a.city, 60), state: stateCode(a.state), postal_code: clip(a.postal_code, 12), country: 'US' };
-    if (!addr.name || !addr.line1 || !addr.city || !addr.state || !/^\d{5}(-\d{4})?$/.test(addr.postal_code)) return { status: 400, body: { error: 'bad_address' } };
+    const addr = cleanAddress(body && body.address);
+    if (!addr) return { status: 400, body: { error: 'bad_address' } };
     shipTo = JSON.stringify(addr);
     const c = shippingCents(parseShipping(settings.shop_shipping), priced.count);
     if (c !== null) shipping = c;
@@ -207,6 +214,15 @@ export async function shopCheckout(env, cabin, body, pass) {
   const items = await listShopItems(env.DB, true);
   const priced = priceOrder(items, body && body.items, body && body.delivery, parseShipping(settings.shop_shipping));
   if (priced.error) return { status: 400, body: { error: priced.error } };
+  // A shipped order carries its address from our own form (not Stripe's), so the state is known here and the sales tax can be
+  // worked out on the server, the same way a pre-order does it, before the guest is sent to pay.
+  let shipTo = null;
+  if (body.delivery === 'ship') {
+    const addr = cleanAddress(body.address);
+    if (!addr) return { status: 400, body: { error: 'bad_address' } };
+    shipTo = JSON.stringify(addr);
+  }
+  const tax = salesTaxCents(settings, body.delivery, shipTo ? JSON.parse(shipTo).state : '', priced.items_cents, priced.shipping_cents);
   const id = crypto.randomUUID();
   const email = list(String(cabin.email || '').replace(/[;\s]+/g, ',')).find((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) || '';
   await insertShopOrder(env.DB, {
@@ -219,13 +235,16 @@ export async function shopCheckout(env, cabin, body, pass) {
     items: JSON.stringify(priced.lines),
     items_cents: priced.items_cents,
     shipping_cents: priced.shipping_cents,
-    total_cents: priced.total_cents,
+    tax_cents: tax,
+    total_cents: priced.total_cents + tax,
     charity_cents: priced.charity_cents,
     delivery: body.delivery,
     note: clip(body.note, 300),
+    ship_to: shipTo,
   });
   const lines = priced.lines.map((l) => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.price_cents, product_data: { name: l.name } } }));
   if (priced.shipping_cents) lines.push({ quantity: 1, price_data: { currency: 'usd', unit_amount: priced.shipping_cents, product_data: { name: 'Shipping' } } });
+  if (tax) lines.push({ quantity: 1, price_data: { currency: 'usd', unit_amount: tax, product_data: { name: 'Sales tax' } } });
   const tail = pass ? `&s=${encodeURIComponent(pass)}` : '';
   const params = {
     mode: 'payment',
@@ -237,7 +256,6 @@ export async function shopCheckout(env, cabin, body, pass) {
     metadata: { kind: 'shop', order_id: id, res: String(cabin.res_number || '') },
     payment_intent_data: { description: 'Drifters Shop order', metadata: { kind: 'shop', order_id: id } },
   };
-  if (body.delivery === 'ship') params.shipping_address_collection = { allowed_countries: ['US'] };
   try {
     const session = await createCheckoutSession(env, params, 'shop-' + id);
     await setShopOrderSession(env.DB, id, session.id);
@@ -263,6 +281,7 @@ export async function shopOrderPaid(env, session, meta) {
     email: clip(details.email || session.customer_email, 160).toLowerCase(),
     ship_to: shipTo,
     session_id: session.id,
+    payment_intent: paymentIntentId(session),
   });
   if (!first) return; // Stripe resent the notice: the emails already went out
   const row = await getShopOrder(env.DB, o.id);

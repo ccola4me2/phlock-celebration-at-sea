@@ -1302,12 +1302,12 @@ function shopPage(whoName, pass, c) {
     <h2>Your order</h2>
     <div id="cartLines"><p class="shop-note" style="margin:0;">Pick a quantity above to start your order.</p></div>
     <div class="how">
-      <label id="lbPickup" class="sel"><input type="radio" name="dlv" value="pickup" checked> <span>Pick up on the ship at registration<small>${pre ? (tx.pickup ? 'The listed price plus sales tax. No shipping charge.' : 'The listed price. No shipping charge.') : 'We hand it to you when you check in. Nothing to pay for delivery.'}</small></span></label>
+      <label id="lbPickup" class="sel"><input type="radio" name="dlv" value="pickup" checked> <span>Pick up on the ship at registration<small>${pre ? (tx.pickup ? 'The listed price plus sales tax. No shipping charge.' : 'The listed price. No shipping charge.') : 'We hand it to you when you check in. Nothing to pay for delivery' + (tx.pickup ? ', plus sales tax.' : '.')}</small></span></label>
       ${pre
         ? `<label id="lbShip"><input type="radio" name="dlv" value="ship"> <span>Ship it to me<small>Shipping and handling is extra${tx.ship ? ', plus sales tax on orders shipped to Florida' : ''}. ${shipOk ? 'It is priced by how many items you order.' : 'We will email you the cost before you pay.'} You enter your address below.</small></span></label>`
-        : `<label id="lbShip"${shipOk ? '' : ' class="off"'}><input type="radio" name="dlv" value="ship"${shipOk ? '' : ' disabled'}> <span>Ship it to me<small id="shipSmall">${shipOk ? 'For gifts or if you will not be at registration. You enter your address on the payment page.' : 'Shipping is not set up yet. Ask Lori if you need it shipped.'}</small></span></label>`}
+        : `<label id="lbShip"${shipOk ? '' : ' class="off"'}><input type="radio" name="dlv" value="ship"${shipOk ? '' : ' disabled'}> <span>Ship it to me<small id="shipSmall">${shipOk ? 'For gifts or if you will not be at registration. Shipping and handling is added, priced by how many items you order' + (tx.ship ? ', plus sales tax on orders shipped to Florida' : '') + '. You enter your address below.' : 'Shipping is not set up yet. Ask Lori if you need it shipped.'}</small></span></label>`}
     </div>
-    ${pre ? `<div id="addr" hidden style="margin:.2rem 0 .8rem;"><div style="font-weight:600;font-size:.9rem;margin-bottom:.4rem;">Where should we ship it? (United States)</div>
+    ${`<div id="addr" hidden style="margin:.2rem 0 .8rem;"><div style="font-weight:600;font-size:.9rem;margin-bottom:.4rem;">Where should we ship it? (United States)</div>
       <div style="display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
         <input id="aName" autocomplete="name" maxlength="80" placeholder="Name" style="grid-column:1/-1;">
         <input id="aLine1" autocomplete="address-line1" maxlength="100" placeholder="Street address" style="grid-column:1/-1;">
@@ -1315,7 +1315,7 @@ function shopPage(whoName, pass, c) {
         <input id="aCity" autocomplete="address-level2" maxlength="60" placeholder="City">
         <select id="aState" autocomplete="address-level1" aria-label="State"><option value="">State</option>${US_STATES.map(([c, n]) => `<option value="${c}">${n}</option>`).join('')}</select>
         <input id="aZip" autocomplete="postal-code" inputmode="numeric" maxlength="10" placeholder="ZIP code">
-      </div></div>` : ''}
+      </div></div>`}
     <label for="cartNote" style="display:block;font-weight:600;font-size:.9rem;margin:.6rem 0 .3rem;">Anything we should know? (optional)</label>
     <textarea id="cartNote" rows="2" maxlength="300" placeholder="Names, questions"></textarea>
     <div class="row" style="display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;margin-top:1rem;"><button class="btn btn-gold" id="payBtn" type="button" disabled>${pre ? 'Reserve my order' : 'Pay with card'}</button></div>
@@ -1350,14 +1350,14 @@ else{s.lines.forEach(function(l){h+='<div class="line"><span>'+esc(l.n)+'</span>
 if(d==='ship'){h+='<div class="line"><span>Shipping and handling</span><span>'+(ship===null?(PRE?'to be confirmed':'ask Lori'):money(ship))+'</span></div>';}
 var tx=taxFor(d,s.cents,ship||0);if(tx.c){h+='<div class="line"><span>Sales tax ('+tx.r+'%)</span><span>'+money(tx.c)+'</span></div>';}
 h+='<div class="line tot"><span>Total</span><span>'+(ship===null?(PRE?money(s.cents+tx.c)+' plus shipping':'-'):money(s.cents+ship+tx.c))+'</span></div>';}
-if(PRE&&$('addr'))$('addr').hidden=d!=='ship';
+if($('addr'))$('addr').hidden=d!=='ship';
 $('cartLines').innerHTML=h;
 document.querySelectorAll('#cartLines .stp').forEach(function(b){b.onclick=function(){var k=KEYS[+b.getAttribute('data-i')],c=CART[k];if(!c)return;c.v=Math.max(0,Math.min(10,c.v+(+b.getAttribute('data-d'))));if(!c.v)delete CART[k];render();};});
 if($('bar')){$('bar').hidden=!s.n;$('barTxt').textContent=s.n+' item'+(s.n===1?'':'s')+' \u00b7 '+money(s.cents);}
 var m=$('cartMsg');
 if(!PRE&&d==='ship'&&s.n&&ship===null){m.textContent='That is more items than our shipping prices cover. Please ask Lori for a shipping quote, or choose pick up.';m.hidden=false;}else{m.hidden=true;}
 var tt=taxFor(d,s.cents,ship||0).c;
-$('payBtn').textContent=PRE?(s.n?'Reserve my order ('+money(s.cents+(ship||0)+tt)+(d==='ship'&&ship===null?' plus shipping':'')+')':'Reserve my order'):(s.n&&ship!==null?'Pay '+money(s.cents+(ship||0))+' with card':'Pay with card');
+$('payBtn').textContent=PRE?(s.n?'Reserve my order ('+money(s.cents+(ship||0)+tt)+(d==='ship'&&ship===null?' plus shipping':'')+')':'Reserve my order'):(s.n&&ship!==null?'Pay '+money(s.cents+(ship||0)+tt)+' with card':'Pay with card');
 $('payBtn').disabled=busy||!s.n||(!PRE&&ship===null);}
 document.querySelectorAll('input[name=dlv]').forEach(function(e){e.addEventListener('change',render);});
 function itemBy(id){for(var i=0;i<ITEMS.length;i++){if(ITEMS[i].id===id)return ITEMS[i];}return null;}
@@ -1374,13 +1374,13 @@ if($('aState')){$('aState').addEventListener('input',render);$('aState').addEven
 if($('barGo'))$('barGo').onclick=function(){$('cart').scrollIntoView({behavior:'smooth',block:'start'});};
 $('payBtn').onclick=function(){if(busy)return;var s=state();if(!s.n)return;
 var body={items:s.q,delivery:dlv(),note:$('cartNote').value,s:PASS};
-if(PRE&&body.delivery==='ship'){var a={name:$('aName').value.trim(),line1:$('aLine1').value.trim(),line2:$('aLine2').value.trim(),city:$('aCity').value.trim(),state:$('aState').value.trim(),postal_code:$('aZip').value.trim()};
+if(body.delivery==='ship'){var a={name:$('aName').value.trim(),line1:$('aLine1').value.trim(),line2:$('aLine2').value.trim(),city:$('aCity').value.trim(),state:$('aState').value.trim(),postal_code:$('aZip').value.trim()};
 if(!a.name||!a.line1||!a.city||!a.state||!a.postal_code){var mm=$('cartMsg');mm.textContent='Please fill in the shipping address, or choose pick up.';mm.hidden=false;return;}body.address=a;}
 busy=true;render();
 fetch('/drifters/shop/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
 .then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d};});})
 .then(function(x){if(x.ok&&x.d.reserved){window.location.href='/drifters/shop?reserved=1'+(PASS?'&s='+encodeURIComponent(PASS):'');return;}if(x.ok&&x.d.url){window.location.href=x.d.url;return;}var e=x.d&&x.d.error,m=$('cartMsg');
-m.textContent=PRE&&e&&e!=='closed'&&e!=='bad_qty'&&e!=='empty'?'Sorry, we could not save your reservation. Please try again, or text Lori, Dawn or Brent.':e==='no_shipping'?'That is more items than our shipping prices cover. Please choose pick up or ask Lori.':e==='closed'?'The shop is closed right now.':e==='not_configured'?'Ordering online opens soon.':'Sorry, we could not start your order. Please try again, or text Lori, Dawn or Brent.';m.hidden=false;busy=false;render();})
+m.textContent=e==='bad_address'?'Please check the shipping address and try again.':PRE&&e&&e!=='closed'&&e!=='bad_qty'&&e!=='empty'?'Sorry, we could not save your reservation. Please try again, or text Lori, Dawn or Brent.':e==='no_shipping'?'That is more items than our shipping prices cover. Please choose pick up or ask Lori.':e==='closed'?'The shop is closed right now.':e==='not_configured'?'Ordering online opens soon.':'Sorry, we could not start your order. Please try again, or text Lori, Dawn or Brent.';m.hidden=false;busy=false;render();})
 .catch(function(){var m=$('cartMsg');m.textContent='Sorry, we could not reach the payment page. Please try again.';m.hidden=false;busy=false;render();});};
 render();
 })();</script>` : '';

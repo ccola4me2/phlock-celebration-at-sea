@@ -166,6 +166,12 @@ export async function ensureSchema(db) {
       paid_at INTEGER
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_donations_session ON donations(session_id)`,
+    // A short memory of who asked for a payment page and when, so one visitor (or one bot) cannot start them in bulk.
+    `CREATE TABLE IF NOT EXISTS rate_hits (
+      key TEXT NOT NULL,
+      at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_rate_hits_key ON rate_hits(key, at)`,
     // The Drifters Shop: a catalog of items, and one order per checkout (paid through Stripe).
     `CREATE TABLE IF NOT EXISTS shop_items (
       id TEXT PRIMARY KEY,
@@ -330,6 +336,13 @@ export async function ensureSchema(db) {
     'ALTER TABLE cabins ADD COLUMN referred_by TEXT',
     // When a guest session was last used (written at most every half hour), for the Dive Bar Activity panel.
     'ALTER TABLE drifter_sessions ADD COLUMN last_seen INTEGER',
+    // Refunds made in Stripe: the amount refunded so far, when, and the PaymentIntent that links a refund back to its row.
+    'ALTER TABLE donations ADD COLUMN payment_intent TEXT',
+    'ALTER TABLE donations ADD COLUMN refunded_cents INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE donations ADD COLUMN refunded_at INTEGER',
+    'ALTER TABLE shop_orders ADD COLUMN payment_intent TEXT',
+    'ALTER TABLE shop_orders ADD COLUMN refunded_cents INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE shop_orders ADD COLUMN refunded_at INTEGER',
   ];
   for (const sql of migrations) {
     try {
@@ -1057,10 +1070,11 @@ export async function markDonationPaid(db, id, f) {
       `UPDATE donations SET status = 'paid', paid_at = ?, paid_cents = ?, mode = ?,
          name = CASE WHEN COALESCE(name, '') <> '' THEN name WHEN ? <> '' THEN ? ELSE name END,
          email = CASE WHEN ? <> '' THEN ? ELSE email END,
-         session_id = COALESCE(session_id, ?)
+         session_id = COALESCE(session_id, ?),
+         payment_intent = COALESCE(payment_intent, ?)
        WHERE id = ? AND status = 'pending'`
     )
-    .bind(f.paid_at, f.paid_cents, f.mode, f.name || '', f.name || '', f.email || '', f.email || '', f.session_id || null, id)
+    .bind(f.paid_at, f.paid_cents, f.mode, f.name || '', f.name || '', f.email || '', f.email || '', f.session_id || null, f.payment_intent || null, id)
     .run();
   return !!(r.meta && r.meta.changes);
 }
@@ -1072,6 +1086,36 @@ export function getDonation(db, id) {
 export async function listDonations(db, limit = 500) {
   const rows = await db.prepare('SELECT * FROM donations ORDER BY created_at DESC LIMIT ?').bind(limit).all();
   return rows.results || [];
+}
+
+/**
+ * Stripe says a payment was refunded (all of it or part). `table` is 'donations' or 'shop_orders'; the row is found by its own id
+ * (carried in the payment's metadata) or, failing that, by the PaymentIntent saved when it was paid. `refunded_cents` is the total
+ * refunded so far, so a resent notice changes nothing. Returns null when no paid row matches, else { row, changed }.
+ */
+export async function applyRefund(db, table, ref, f) {
+  if (table !== 'donations' && table !== 'shop_orders') throw new Error('bad_table');
+  let row = ref && ref.id ? await db.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(ref.id).first() : null;
+  if (!row && ref && ref.payment_intent) row = await db.prepare(`SELECT * FROM ${table} WHERE payment_intent = ?`).bind(ref.payment_intent).first();
+  if (!row || (row.status !== 'paid' && row.status !== 'refunded')) return null;
+  const cents = Math.max(0, Math.round(Number(f.refunded_cents)) || 0);
+  const status = f.full ? 'refunded' : row.status;
+  if (cents === (row.refunded_cents || 0) && status === row.status) return { row, changed: false };
+  await db.prepare(`UPDATE ${table} SET refunded_cents = ?, refunded_at = ?, status = ? WHERE id = ?`).bind(cents, f.at, status, row.id).run();
+  return { row: Object.assign({}, row, { refunded_cents: cents, refunded_at: f.at, status }), changed: true };
+}
+
+/**
+ * True when `key` has already asked `limit` times in the last `windowMs`; otherwise records this ask and returns false.
+ * Old entries are cleared on the way, so the table stays small.
+ */
+export async function rateLimited(db, key, limit, windowMs, now) {
+  const t = now === undefined ? Date.now() : now;
+  await db.prepare('DELETE FROM rate_hits WHERE at < ?').bind(t - 24 * 3600 * 1000).run();
+  const r = await db.prepare('SELECT COUNT(*) AS n FROM rate_hits WHERE key = ? AND at > ?').bind(key, t - windowMs).first();
+  if (r && Number(r.n) >= limit) return true;
+  await db.prepare('INSERT INTO rate_hits (key, at) VALUES (?, ?)').bind(key, t).run();
+  return false;
 }
 
 // ---- the Drifters Shop ----
@@ -1137,10 +1181,11 @@ export async function markShopOrderPaid(db, id, f) {
       `UPDATE shop_orders SET status = 'paid', paid_at = ?, paid_cents = ?, mode = ?,
          email = CASE WHEN ? <> '' THEN ? ELSE email END,
          ship_to = CASE WHEN ? <> '' THEN ? ELSE ship_to END,
-         session_id = COALESCE(session_id, ?)
+         session_id = COALESCE(session_id, ?),
+         payment_intent = COALESCE(payment_intent, ?)
        WHERE id = ? AND status = 'pending'`
     )
-    .bind(f.paid_at, f.paid_cents, f.mode, f.email || '', f.email || '', f.ship_to || '', f.ship_to || '', f.session_id || null, id)
+    .bind(f.paid_at, f.paid_cents, f.mode, f.email || '', f.email || '', f.ship_to || '', f.ship_to || '', f.session_id || null, f.payment_intent || null, id)
     .run();
   return !!(r.meta && r.meta.changes);
 }

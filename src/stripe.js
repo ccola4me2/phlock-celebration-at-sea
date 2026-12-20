@@ -2,19 +2,26 @@
 //
 //   GET  /api/donate/config      is online giving switched on? (public)
 //   POST /api/donate/checkout    start a gift: returns the Stripe-hosted payment page address (public)
-//   POST /api/stripe/webhook     Stripe tells us a payment went through (signature checked)
+//   POST /api/stripe/webhook     Stripe tells us a payment went through, or was refunded (signature checked)
 //   GET  /api/admin/donations    the gifts list for the admin page (admin only)
 //
 // Two secrets are set in the Cloudflare dashboard, never in this repo:
 //   STRIPE_SECRET_KEY      sk_test_... while testing, sk_live_... when real
 //   STRIPE_WEBHOOK_SECRET  whsec_... from the webhook endpoint pointed at /api/stripe/webhook
 // Without STRIPE_SECRET_KEY the Donate page says online giving is coming soon and nothing can be charged.
+// In the webhook endpoint also tick charge.refunded, so a refund made in Stripe shows up on the Gifts list and the shop orders.
 
-import { json } from './util.js';
+import { json, sha256Hex } from './util.js';
 import { requireAdmin } from './auth.js';
-import { ensureSchema, insertDonation, setDonationSession, markDonationPaid, getDonation, listDonations } from './db.js';
+import { ensureSchema, insertDonation, setDonationSession, markDonationPaid, getDonation, listDonations, applyRefund, rateLimited } from './db.js';
 
 const SITE = 'https://parrotheadscruise.com';
+
+// Florida requires the registration number and this statement, in capital letters, on every solicitation, written
+// confirmation, receipt or reminder of a contribution (Chapter 496, Florida Statutes). SOC Small Charity, issued 12/15/2026,
+// expires 12/15/2027: renew the registration and update the number here if it changes.
+export const FL_REG_NUMBER = 'CH150149';
+export const FL_STATE_NOTICE = 'A COPY OF THE OFFICIAL REGISTRATION AND FINANCIAL INFORMATION MAY BE OBTAINED FROM THE DIVISION OF CONSUMER SERVICES BY CALLING TOLL-FREE (800-435-7352) WITHIN THE STATE. REGISTRATION DOES NOT IMPLY ENDORSEMENT, APPROVAL, OR RECOMMENDATION BY THE STATE.';
 const API = 'https://api.stripe.com/v1';
 
 export function clip(s, n) {
@@ -102,6 +109,12 @@ export function coverFeeCents(netCents, env) {
   return Math.max(0, Math.ceil((netCents + fixed) / (1 - pct)) - netCents);
 }
 
+// Starting a gift is open to anyone, and each start writes a row, so it is rationed: a few tries per visitor, and a ceiling for
+// everyone together (card testing bots start hundreds of payment pages to find live card numbers).
+export const DONATE_LIMIT_IP = 5;
+export const DONATE_LIMIT_ALL = 100;
+export const DONATE_WINDOW_MS = 10 * 60 * 1000;
+
 const MIN_GIFT = 100; // $1.00
 const MAX_GIFT = 1000000; // $10,000.00 (a larger gift can be arranged by phone)
 
@@ -134,6 +147,10 @@ export async function handleDonateApi(request, env, url) {
   const name = clip(b.name, 120);
   const note = clip(b.note, 300);
   await ensureSchema(env.DB);
+  const who = (await sha256Hex('donate|' + (request.headers.get('CF-Connecting-IP') || 'unknown'))).slice(0, 24);
+  if ((await rateLimited(env.DB, 'donate:ip:' + who, DONATE_LIMIT_IP, DONATE_WINDOW_MS)) || (await rateLimited(env.DB, 'donate:all', DONATE_LIMIT_ALL, DONATE_WINDOW_MS))) {
+    return json({ error: 'too_many' }, 429, { 'Retry-After': '600' });
+  }
   const id = crypto.randomUUID();
   await insertDonation(env.DB, { id, created_at: Date.now(), amount_cents: gift, fee_cents: fee, name, email, note });
   const lines = [{ quantity: 1, price_data: { currency: 'usd', unit_amount: gift, product_data: { name: 'Gift to Cruising for Change' } } }];
@@ -184,8 +201,47 @@ export async function handleStripeWebhook(request, env, handlers) {
     if (meta.kind === 'donation' && meta.donation_id) await donationPaid(env, obj, meta.donation_id);
     else if (meta.kind && handlers && handlers[meta.kind]) await handlers[meta.kind](env, obj, meta);
   }
+  // A refund made in Stripe (the whole payment or part of it) is copied onto the gift or order it belongs to.
+  if (ev.type === 'charge.refunded') await chargeRefunded(env, obj);
   // Every other event is acknowledged and ignored, so Stripe does not keep retrying it.
   return json({ received: true });
+}
+
+// The PaymentIntent a Checkout Session was paid with (an id on a webhook, an object when expanded).
+export function paymentIntentId(session) {
+  const pi = session && session.payment_intent;
+  return typeof pi === 'string' ? pi : pi && pi.id ? pi.id : '';
+}
+
+const REFUND_TARGETS = { donation: ['donations', 'donation_id'], shop: ['shop_orders', 'order_id'] };
+
+/** charge.refunded: `amount_refunded` is the running total, `refunded` is true only when the whole charge is back. */
+export async function chargeRefunded(env, charge) {
+  const meta = charge.metadata || {};
+  const pi = typeof charge.payment_intent === 'string' ? charge.payment_intent : '';
+  // The payment's own metadata says which kind it is; without it, try both tables by PaymentIntent.
+  const kinds = REFUND_TARGETS[meta.kind] ? [meta.kind] : Object.keys(REFUND_TARGETS);
+  for (const kind of kinds) {
+    const [table, idKey] = REFUND_TARGETS[kind];
+    const hit = await applyRefund(env.DB, table, { id: meta[idKey] || '', payment_intent: pi }, { refunded_cents: charge.amount_refunded, full: charge.refunded === true, at: Date.now() });
+    if (!hit) continue;
+    if (hit.changed) await refundAlert(env, kind, hit.row);
+    return true;
+  }
+  return false;
+}
+
+async function refundAlert(env, kind, row) {
+  const to = list(env.LEAD_NOTIFY_EMAILS || env.ADMIN_EMAILS);
+  const test = row.mode === 'test';
+  const what = kind === 'donation' ? 'gift' : 'shop order';
+  const whole = row.status === 'refunded';
+  const who = String(row.name || '').trim() || row.email || (kind === 'shop' ? 'reservation ' + (row.res_number || '') : 'a donor');
+  const subject = `${test ? '[Test] ' : ''}${whole ? 'Refunded' : 'Part refunded'}: ${what} from ${who}, ${money(row.refunded_cents)}`;
+  const link = kind === 'donation' ? `${SITE}/admin/donations` : `${SITE}/admin/shop`;
+  const text = `${subject}\n\nStripe refunded ${money(row.refunded_cents)} of this ${what}${whole ? ' (all of it)' : ''}. The ${kind === 'donation' ? 'Gifts list' : 'Shop orders'} page has been updated.${kind === 'shop' ? ' Check whether the items still need to be made or handed out.' : ''}\n\n${link}`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;"><h2 style="margin:0 0 10px;color:#081627;">${esc(subject)}</h2><p style="margin:0 0 10px;">Stripe refunded <b>${esc(money(row.refunded_cents))}</b> of this ${what}${whole ? ' (all of it)' : ''}. The ${kind === 'donation' ? 'Gifts list' : 'Shop orders'} page has been updated.${kind === 'shop' ? ' Check whether the items still need to be made or handed out.' : ''}</p><p style="margin:16px 0;"><a href="${link}" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open it</a></p></div>`;
+  return sendMail(env, { to, subject, html, text });
 }
 
 async function donationPaid(env, session, donationId) {
@@ -199,6 +255,7 @@ async function donationPaid(env, session, donationId) {
     name: clip(details.name, 120),
     email: clip(details.email || session.customer_email, 160).toLowerCase(),
     session_id: session.id,
+    payment_intent: paymentIntentId(session),
   });
   if (!first) return; // Stripe resent the event: the thank-you already went out
   const row = await getDonation(env.DB, d.id);
@@ -227,15 +284,16 @@ export function thankYouMessage(env, d) {
   const gift = money(d.amount_cents);
   const coveredFee = d.fee_cents > 0;
   const lead = `Your gift of ${gift} to Cruising for Change went through.${coveredFee ? ' Thank you for covering the card fee too, so the whole gift goes where it is meant to.' : ''}`;
-  const para2 = 'Stripe also emails you a receipt for your records. Every dollar raised through Cruising for Change goes to Singing for Change, which puts it straight into small community grants.';
+  const para2 = 'Stripe also emails you a receipt for your records. All proceeds from Cruising for Change go to Singing for Change, which puts them straight into small community grants.';
   const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
   <p style="margin:0 0 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a6d1f;">Cruising for Change</p>
   <h2 style="margin:0 0 12px;color:#081627;">Thank you${first ? ', ' + esc(first) : ''}!</h2>
   <p style="margin:0 0 12px;font-size:16px;">${esc(lead)}</p>
   <p style="margin:0 0 12px;font-size:15px;color:#33404d;">${esc(para2)}</p>
   <p style="margin:18px 0 0;font-size:16px;">Fins up, bubbles up!<br>Lori, Dawn and Brent</p>
+  <p style="margin:22px 0 0;font-size:11px;line-height:1.5;color:#667;">Florida registration number ${FL_REG_NUMBER}. ${FL_STATE_NOTICE}</p>
 </div>`;
-  const text = `Thank you${first ? ', ' + first : ''}!\n\n${lead}\n\n${para2}\n\nFins up, bubbles up!\nLori, Dawn and Brent`;
+  const text = `Thank you${first ? ', ' + first : ''}!\n\n${lead}\n\n${para2}\n\nFins up, bubbles up!\nLori, Dawn and Brent\n\nFlorida registration number ${FL_REG_NUMBER}. ${FL_STATE_NOTICE}`;
   return { subject: `${test ? '[Test] ' : ''}Thank you from Cruising for Change`, html, text };
 }
 
@@ -279,7 +337,7 @@ export async function handleDonationsAdmin(request, env, url) {
   const sum = (a, k) => a.reduce((n, r) => n + (r[k] || 0), 0);
   return json({
     donations: rows,
-    totals: { live_count: live.length, live_cents: sum(live, 'amount_cents'), live_fee_cents: sum(live, 'fee_cents'), test_count: test.length, test_cents: sum(test, 'amount_cents'), pending: rows.filter((r) => r.status === 'pending').length },
+    totals: { live_count: live.length, live_cents: Math.max(0, sum(live, 'amount_cents') - sum(live, 'refunded_cents')), live_refunded_cents: sum(rows.filter((r) => r.mode === 'live'), 'refunded_cents'), live_fee_cents: sum(live, 'fee_cents'), test_count: test.length, test_cents: sum(test, 'amount_cents'), pending: rows.filter((r) => r.status === 'pending').length },
     stripe: { configured: !!env.STRIPE_SECRET_KEY, webhook: !!env.STRIPE_WEBHOOK_SECRET, mode: env.STRIPE_SECRET_KEY ? stripeMode(env) : '' },
   });
 }
