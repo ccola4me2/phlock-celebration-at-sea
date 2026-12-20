@@ -1271,9 +1271,9 @@ function shopPage(whoName, pass, c) {
   const tx = taxRates(c.settings);
   const payNote = String(c.settings.shop_paynote || '').trim() || 'We will email you how to pay before the cruise.';
   const intro = `<div class="shop-hero"><span class="eyebrow">Drifters Dive Bar</span><h1>The Drifters Shop</h1>
-    <p>Handmade by Drifters, so you know these did not come from a big company. A portion of every item goes to Cruising for Change.</p>
+    <p>Handmade by Drifters, so you know these did not come from a big company. All proceeds go to Cruising for Change.</p>
     ${pre ? `<p><b>Prices are for pick up on the ship at cruise registration.</b> If you would like it shipped, shipping and handling is added.${tx.pickup || tx.ship ? ' Sales tax is added to your total.' : ''}</p>` : ''}
-    ${!pre && c.committed > 0 ? `<span class="shop-raised">${esc(money(c.committed))} committed to Cruising for Change so far</span>` : ''}</div>`;
+  </div>`;
   if (!open && !c.admin) {
     return head('Drifters Shop') + `<section><div class="container lg-article">${intro}<div class="shop-flash info" style="text-align:center;">The shop opens soon. We will let you know on the Dive Bar when it does.</div><p style="text-align:center;"><a href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">&larr; Back to the Dive Bar</a></p></div></section>` + foot(whoName, pass);
   }
@@ -1293,7 +1293,7 @@ function shopPage(whoName, pass, c) {
     ? c.items.map((it) => `<div class="shop-card"><div class="ph">${it.image_url ? `<img src="${esc(it.image_url)}" alt="${esc(it.name)}" loading="lazy">` : 'Photo coming'}</div><div class="b">
       <h3>${esc(it.name)}</h3><span class="pr">${esc(money(it.price_cents))}</span>
       ${it.maker ? `<span class="by">Handmade by ${esc(it.maker)}</span>` : ''}
-      ${!pre && it.charity_cents > 0 ? `<span class="give">${esc(money(it.charity_cents))} goes to Cruising for Change</span>` : ''}
+      ${!pre && it.charity_cents > 0 ? `<span class="give">All proceeds go to Cruising for Change</span>` : ''}
       ${it.blurb ? `<span class="bl">${esc(it.blurb)}</span>` : ''}
       ${live ? chooser(it) : ''}
     </div></div>`).join('')

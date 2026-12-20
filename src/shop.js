@@ -355,11 +355,11 @@ export function orderConfirmMessage(row) {
   <ul style="margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.7;">${rows.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
   <p style="margin:0 0 12px;font-size:15px;">${esc(how)}</p>
   ${row.delivery === 'ship' && addressLines(row).length ? `<p style="margin:0 0 12px;font-size:14px;color:#445;"><b>Shipping to:</b><br>${addressLines(row).map(esc).join('<br>')}</p>` : ''}
-  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. $${(row.charity_cents / 100).toFixed(2)} of this order is committed to Cruising for Change. Stripe also emails you a receipt.</p>
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. All proceeds go to Cruising for Change. Stripe also emails you a receipt.</p>
   <p style="margin:16px 0;"><a href="${SITE}/drifters/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the shop</a></p>
   <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
 </div>`;
-  const text = `Thank you${first ? ', ' + first : ''}! Your order is in.\n\n${rows.join('\n')}\n\n${how}${row.delivery === 'ship' && addressLines(row).length ? '\n\nShipping to:\n' + addressLines(row).join('\n') : ''}\n\nHandmade by Ron & Lori Judd. $${(row.charity_cents / 100).toFixed(2)} of this order is committed to Cruising for Change. Stripe also emails you a receipt.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
+  const text = `Thank you${first ? ', ' + first : ''}! Your order is in.\n\n${rows.join('\n')}\n\n${how}${row.delivery === 'ship' && addressLines(row).length ? '\n\nShipping to:\n' + addressLines(row).join('\n') : ''}\n\nHandmade by Ron & Lori Judd. All proceeds go to Cruising for Change. Stripe also emails you a receipt.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
   return { subject: `${test ? '[Test] ' : ''}Your Drifters Shop order`, html, text };
 }
 
