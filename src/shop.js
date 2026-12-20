@@ -210,7 +210,8 @@ export async function shopCheckout(env, cabin, body, pass) {
   if (!env.STRIPE_SECRET_KEY) return { status: 503, body: { error: 'not_configured' } };
   await ensureSchema(env.DB);
   const settings = await getLoungeSettings(env.DB);
-  if (settings.shop_open !== '1') return { status: 404, body: { error: 'closed' } };
+  // A test cabin (reservation 999...) can pay while the shop is closed, so payments can be tried before guests see them.
+  if (settings.shop_open !== '1' && !String(cabin.res_number || '').startsWith('999')) return { status: 404, body: { error: 'closed' } };
   const items = await listShopItems(env.DB, true);
   const priced = priceOrder(items, body && body.items, body && body.delivery, parseShipping(settings.shop_shipping));
   if (priced.error) return { status: 400, body: { error: priced.error } };

@@ -1263,7 +1263,8 @@ function chooser(it) {
 }
 
 function shopPage(whoName, pass, c) {
-  const open = c.settings.shop_open === '1';
+  // A test cabin (reservation 999...) sees the cart while the shop is closed, so a launch can be tried first.
+  const open = c.settings.shop_open === '1' || /^999/.test(String((c.cabin && c.cabin.res_number) || ''));
   const tiers = parseShipping(c.settings.shop_shipping);
   const pre = !!c.pre;
   const live = !!c.cabin && open && (pre || c.configured);
