@@ -304,7 +304,7 @@ export function thankYouMessage(env, d) {
   const gift = money(d.amount_cents);
   const coveredFee = d.fee_cents > 0;
   const lead = `Your gift of ${gift} to Cruising for Change went through.${coveredFee ? ' Thank you for covering the card fee too, so the whole gift goes where it is meant to.' : ''}`;
-  const para2 = 'Stripe also emails you a receipt for your records. All proceeds from Cruising for Change go to Singing for Change, which puts them straight into small community grants.';
+  const para2 = 'Stripe also emails you a receipt for your records. Your gift helps Cruising for Change support Singing for Change and other charities doing good in their communities.';
   const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
   <p style="margin:0 0 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a6d1f;">Cruising for Change</p>
   <h2 style="margin:0 0 12px;color:#081627;">Thank you${first ? ', ' + esc(first) : ''}!</h2>
