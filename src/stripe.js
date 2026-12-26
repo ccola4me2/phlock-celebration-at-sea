@@ -17,6 +17,10 @@ import { ensureSchema, insertDonation, setDonationSession, markDonationPaid, get
 
 const SITE = 'https://parrotheadscruise.com';
 
+// cruisingforchange.org/donate is the charity's own Donate page. It uses this same API from the visitor's browser (not through
+// its Worker, so the per-visitor limit still sees each visitor), and Stripe sends its donors back there.
+const DONATE_ORIGINS = ['https://cruisingforchange.org', 'https://www.cruisingforchange.org'];
+
 // Florida requires the registration number and this statement, in capital letters, on every solicitation, written
 // confirmation, receipt or reminder of a contribution (Chapter 496, Florida Statutes). SOC Small Charity, issued 12/15/2026,
 // expires 12/15/2027: renew the registration and update the number here if it changes.
@@ -119,6 +123,22 @@ const MIN_GIFT = 100; // $1.00
 const MAX_GIFT = 1000000; // $10,000.00 (a larger gift can be arranged by phone)
 
 export async function handleDonateApi(request, env, url) {
+  const origin = request.headers.get('Origin') || '';
+  const partner = DONATE_ORIGINS.includes(origin) ? origin : '';
+  if (request.method === 'OPTIONS') {
+    if (!partner) return new Response(null, { status: 403 });
+    return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': partner, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' } });
+  }
+  const res = await donateApi(request, env, url, partner || SITE);
+  if (partner) {
+    res.headers.set('Access-Control-Allow-Origin', partner);
+    res.headers.set('Vary', 'Origin');
+  }
+  return res;
+}
+
+// `site` is where the donor came from, and where Stripe sends them back to. Only ever SITE or one of DONATE_ORIGINS.
+async function donateApi(request, env, url, site) {
   const configured = !!env.STRIPE_SECRET_KEY;
   if (url.pathname === '/api/donate/config' && request.method === 'GET') {
     return json({
@@ -162,8 +182,8 @@ export async function handleDonateApi(request, env, url) {
         mode: 'payment',
         submit_type: 'donate',
         line_items: lines,
-        success_url: `${SITE}/donate?thanks=1`,
-        cancel_url: `${SITE}/donate?canceled=1`,
+        success_url: `${site}/donate?thanks=1`,
+        cancel_url: `${site}/donate?canceled=1`,
         client_reference_id: id,
         customer_email: email || undefined,
         metadata: { kind: 'donation', donation_id: id },
