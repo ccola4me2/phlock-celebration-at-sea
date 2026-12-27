@@ -40,6 +40,15 @@
     <div class="a-grid a-grid-2">
       <label class="a-field"><span>Shop is open to guests</span><span style="display:inline-flex;align-items:center;gap:0.5em;padding-top:0.5em;"><input type="checkbox" id="sOpen"> Open (guests can order). Unchecked, guests see "opens soon" and you can still preview.</span></label>
       <label class="a-field"><span>How guests order</span><select class="a-input" id="sMode"><option value="preorder">Pre-orders: reserve now, pay later (no Stripe)</option><option value="pay">Pay by card with Stripe (needs the Stripe keys)</option></select></label>
+      <div style="grid-column:1/-1;border-top:1px solid #e5e0d0;margin-top:.4rem;padding-top:.8rem;"><b>Featured book (links out to Amazon, not part of the cart)</b></div>
+      <label class="a-field"><span>Show the book on the shop page</span><span style="display:inline-flex;align-items:center;gap:0.5em;padding-top:0.5em;"><input type="checkbox" id="bOn"> Show it</span></label>
+      <label class="a-field"><span>Book title</span><input class="a-input" id="bTitle" maxlength="120"></label>
+      <label class="a-field"><span>Author</span><input class="a-input" id="bAuthor" maxlength="120"></label>
+      <label class="a-field"><span>Badge line (optional), e.g. The author is sailing with us</span><input class="a-input" id="bBadge" maxlength="120"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>A line or two about the book</span><input class="a-input" id="bBlurb" maxlength="400"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Amazon link (must start with https://)</span><input class="a-input" id="bUrl" maxlength="500" placeholder="https://www.amazon.com/..."></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Cover image path, e.g. /assets/img/shop/jimmy-and-me.jpg (the file goes in the site's assets/img/shop folder)</span><input class="a-input" id="bImage" maxlength="300"></label>
+      <label class="a-field" style="grid-column:1/-1;"><span>Small print (optional). If your link carries an Amazon Associates tag, put "As an Amazon Associate we earn from qualifying purchases." here.</span><input class="a-input" id="bFine" maxlength="200"></label>
       <label class="a-field" style="grid-column:1/-1;"><span>How and when they pay (pre-orders). Shown on the page and in the confirmation email. Leave empty for "We will email you how to pay before the cruise."</span><input class="a-input" id="sPaynote" maxlength="300" placeholder="e.g. Pay Lori at registration by cash or Venmo."></label>
       <label class="a-field"><span>Sales tax % on an order picked up on the ship (blank = none)</span><input class="a-input" id="sTaxPickup" inputmode="decimal" placeholder="e.g. 7"></label>
       <label class="a-field"><span>Sales tax % on an order shipped to a Florida address (blank = none; other states are not taxed)</span><input class="a-input" id="sTaxShip" inputmode="decimal" placeholder="e.g. 7"></label>
@@ -128,6 +137,9 @@
     $('sShipping').value = d.settings.shipping || '';
     $('sMode').value = d.settings.mode || 'preorder';
     $('sPaynote').value = d.settings.paynote || '';
+    var bk = d.settings.book || {};
+    $('bOn').checked = !!bk.on; $('bTitle').value = bk.title || ''; $('bAuthor').value = bk.author || ''; $('bBadge').value = bk.badge || '';
+    $('bBlurb').value = bk.blurb || ''; $('bUrl').value = bk.url || ''; $('bImage').value = bk.image || ''; $('bFine').value = bk.fine || '';
     $('sTaxPickup').value = d.settings.tax_pickup || '';
     $('sTaxShip').value = d.settings.tax_ship || '';
     $('sTaxOnShipping').checked = !!d.settings.tax_on_shipping;
@@ -194,7 +206,7 @@
   }
 
   $('saveSettings').onclick = async function () {
-    var r = await post('/api/admin/shop/settings', { open: $('sOpen').checked, orderby: $('sOrderby').value, shipping: $('sShipping').value, mode: $('sMode').value, paynote: $('sPaynote').value, tax_pickup: $('sTaxPickup').value, tax_ship: $('sTaxShip').value, tax_on_shipping: $('sTaxOnShipping').checked });
+    var r = await post('/api/admin/shop/settings', { open: $('sOpen').checked, orderby: $('sOrderby').value, shipping: $('sShipping').value, mode: $('sMode').value, paynote: $('sPaynote').value, book: { on: $('bOn').checked, title: $('bTitle').value, author: $('bAuthor').value, badge: $('bBadge').value, blurb: $('bBlurb').value, url: $('bUrl').value, image: $('bImage').value, fine: $('bFine').value }, tax_pickup: $('sTaxPickup').value, tax_ship: $('sTaxShip').value, tax_on_shipping: $('sTaxOnShipping').checked });
     var m = $('settingsMsg'); m.hidden = false; m.className = 'a-msg ' + (r.ok ? 'ok' : 'err'); m.textContent = r.ok ? 'Saved ✓' : (r.d.error || 'Could not save.');
     if (r.ok) load();
   };

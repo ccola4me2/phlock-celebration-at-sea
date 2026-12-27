@@ -459,7 +459,7 @@ export async function handleShopAdmin(request, env, url) {
     return json({
       items,
       orders: orders.map((o) => Object.assign({}, o, { lines: itemsOf(o), address: addressLines(o) })),
-      settings: { open: settings.shop_open === '1', orderby: settings.shop_orderby || '', shipping: settings.shop_shipping || '', mode: shopMode(settings), paynote: settings.shop_paynote || '', tax_pickup: settings.shop_tax_pickup || '', tax_ship: settings.shop_tax_ship || '', tax_on_shipping: settings.shop_tax_on_shipping === '1' },
+      settings: { open: settings.shop_open === '1', orderby: settings.shop_orderby || '', shipping: settings.shop_shipping || '', mode: shopMode(settings), paynote: settings.shop_paynote || '', book: { on: settings.shop_book_on === '1', title: settings.shop_book_title || '', author: settings.shop_book_author || '', blurb: settings.shop_book_blurb || '', badge: settings.shop_book_badge || '', image: settings.shop_book_image || '', url: settings.shop_book_url || '', fine: settings.shop_book_fine || '' }, tax_pickup: settings.shop_tax_pickup || '', tax_ship: settings.shop_tax_ship || '', tax_on_shipping: settings.shop_tax_on_shipping === '1' },
       totals: { live_orders: live.length, live_cents: live.reduce((n, o) => n + (o.paid_cents || 0), 0), charity_cents: live.reduce((n, o) => n + (o.charity_cents || 0), 0), test_orders: paid.length - live.length, reserved_orders: reserved.length, reserved_cents: reserved.reduce((n, o) => n + (o.total_cents || 0), 0) },
       to_make: Object.entries(toMake).map(([name, qty]) => ({ name, qty })),
       stripe: { configured: !!env.STRIPE_SECRET_KEY, webhook: !!env.STRIPE_WEBHOOK_SECRET, mode: env.STRIPE_SECRET_KEY ? stripeMode(env) : '' },
@@ -501,6 +501,22 @@ export async function handleShopAdmin(request, env, url) {
       const raw = String(body[key]).replace(/[%\s]/g, '');
       if (raw !== '' && !(/^\d{1,2}(\.\d{1,3})?$/.test(raw) && parseFloat(raw) <= 15)) return json({ error: 'A tax rate is a percent between 0 and 15, like 7 or 7.5.' }, 400);
       await setLoungeSetting(env.DB, set, raw);
+    }
+    if (body.book && typeof body.book === 'object') {
+      const bk = body.book;
+      const url = clip(bk.url, 500);
+      if (url && !/^https:\/\/[^\s"<>]+$/.test(url)) return json({ error: 'The book link must start with https://' }, 400);
+      const img = clip(bk.image, 300);
+      if (img && !/^(\/[^\s"<>]*|https:\/\/[^\s"<>]+)$/.test(img)) return json({ error: 'The cover image must be a path like /assets/img/shop/book.jpg or an https link.' }, 400);
+      if (bk.on && (!url || !clip(bk.title, 120))) return json({ error: 'To show the book, add its title and its link first.' }, 400);
+      await setLoungeSetting(env.DB, 'shop_book_on', bk.on ? '1' : '0');
+      await setLoungeSetting(env.DB, 'shop_book_title', clip(bk.title, 120));
+      await setLoungeSetting(env.DB, 'shop_book_author', clip(bk.author, 120));
+      await setLoungeSetting(env.DB, 'shop_book_blurb', clip(bk.blurb, 400));
+      await setLoungeSetting(env.DB, 'shop_book_badge', clip(bk.badge, 120));
+      await setLoungeSetting(env.DB, 'shop_book_fine', clip(bk.fine, 200));
+      await setLoungeSetting(env.DB, 'shop_book_image', img);
+      await setLoungeSetting(env.DB, 'shop_book_url', url);
     }
     if (body.tax_on_shipping !== undefined) await setLoungeSetting(env.DB, 'shop_tax_on_shipping', body.tax_on_shipping ? '1' : '0');
     return json({ ok: true });

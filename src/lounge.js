@@ -212,6 +212,15 @@ const CSS = `
   .shop-hero h1 { margin:.3rem 0 .5rem; }
   .shop-hero p { color:var(--ink-soft); max-width:620px; margin:.3rem auto; }
   .shop-raised { display:inline-block; margin-top:.8rem; background:#fbf6e6; border:1px solid #e0cf99; border-radius:999px; padding:.45rem 1.1rem; font-weight:700; color:var(--navy-900); }
+  .shop-book { background:#fff; border:1px solid #e0cf99; border-radius:14px; box-shadow:var(--shadow-md); padding:1.2rem; display:grid; grid-template-columns:140px minmax(0,1fr); gap:1.3rem; align-items:center; margin:0 0 1.4rem; }
+  .shop-book .cv { display:flex; justify-content:center; }
+  .shop-book .cv img { width:140px; max-width:100%; height:auto; border-radius:4px; box-shadow:0 4px 14px rgba(12,32,56,.25); }
+  .shop-book .badge { display:inline-block; background:#fbf6e6; border:1px solid #e0cf99; color:var(--navy-900); font-size:.82rem; font-weight:700; padding:.2rem .75rem; border-radius:999px; margin:0 0 .5rem; }
+  .shop-book h2 { margin:0 0 .15rem; font-size:1.35rem; }
+  .shop-book .au { color:var(--ink-soft); font-size:.92rem; margin:0 0 .5rem; }
+  .shop-book .bl { color:var(--ink); margin:0 0 .8rem; }
+  .shop-book .sm { color:var(--ink-soft); font-size:.8rem; margin:.5rem 0 0; }
+  @media (max-width:560px) { .shop-book { grid-template-columns:1fr; text-align:center; } .shop-book .cv { order:-1; } }
   .shop-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:1.2rem; }
   .shop-card { background:#fff; border-radius:14px; box-shadow:var(--shadow-md); overflow:hidden; display:flex; flex-direction:column; }
   .shop-card .ph { background:#f1ece0; height:240px; display:flex; align-items:center; justify-content:center; color:#8a6d1f; font-weight:700; letter-spacing:.08em; text-transform:uppercase; font-size:.8rem; }
@@ -1289,6 +1298,18 @@ function shopPage(whoName, pass, c) {
     open && pre && c.cabin ? `<div class="shop-flash info">Pre-orders are open. Reserve what you want now. Nothing is charged today. ${esc(payNote)}</div>` : '',
     !pre && c.configured && c.mode === 'test' ? '<div class="shop-flash info">Test mode: no real money moves. Use card 4242 4242 4242 4242 with any future date and any 3 digit code.</div>' : '',
   ].join('');
+  const bookUrl = /^https:\/\/[^\s"<>]+$/.test(String(c.settings.shop_book_url || '')) ? c.settings.shop_book_url : '';
+  const book = c.settings.shop_book_on === '1' && bookUrl && c.settings.shop_book_title ? `<div class="shop-book">
+    ${c.settings.shop_book_image ? `<div class="cv"><a href="${esc(bookUrl)}" target="_blank" rel="noopener sponsored"><img src="${esc(c.settings.shop_book_image)}" alt="Cover of ${esc(c.settings.shop_book_title)}"></a></div>` : ''}
+    <div>
+      ${c.settings.shop_book_badge ? `<span class="badge">${esc(c.settings.shop_book_badge)}</span>` : ''}
+      <h2>${esc(c.settings.shop_book_title)}</h2>
+      ${c.settings.shop_book_author ? `<p class="au">By ${esc(c.settings.shop_book_author)}</p>` : ''}
+      ${c.settings.shop_book_blurb ? `<p class="bl">${esc(c.settings.shop_book_blurb)}</p>` : ''}
+      <a class="btn btn-gold" href="${esc(bookUrl)}" target="_blank" rel="noopener sponsored">Get it on Amazon</a>
+      <p class="sm">Opens Amazon in a new tab. Not part of your Dive Bar order.${c.settings.shop_book_fine ? ' ' + esc(c.settings.shop_book_fine) : ''}</p>
+    </div>
+  </div>` : '';
   const cards = c.items.length
     ? c.items.map((it) => `<div class="shop-card"><div class="ph">${it.image_url ? `<img src="${esc(it.image_url)}" alt="${esc(it.name)}" loading="lazy">` : 'Photo coming'}</div><div class="b">
       <h3>${esc(it.name)}</h3><span class="pr">${esc(money(it.price_cents))}</span>
@@ -1393,7 +1414,7 @@ fetch('/drifters/shop/cancel',{method:'POST',headers:{'Content-Type':'applicatio
 })();</script>` : '';
   return head('Drifters Shop') + `<section><div class="container lg-article" style="max-width:980px;">
   <p><a href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">&larr; Back to the Dive Bar</a></p>
-  ${intro}${flash}${notes}
+  ${intro}${flash}${notes}${book}
   <div class="shop-grid">${cards}</div>
   ${cart}${orders}
 </div></section>` + script + cancelScript + foot(whoName, pass);
