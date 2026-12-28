@@ -1638,3 +1638,12 @@ blockquote.quote-card {
   /* Keep the fixed bar from covering page-bottom content. */
   body { padding-bottom: 66px; }
 }
+
+
+/* Meet the author */
+.author-card { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--space-4, 2rem); align-items: center; background: #fff; border-radius: 16px; box-shadow: var(--shadow-md); padding: 1.6rem; }
+.author-cover img { display: block; width: 200px; max-width: 100%; height: auto; border-radius: 4px; box-shadow: 0 6px 18px rgba(12, 32, 56, 0.28); }
+.author-card h2 { margin: 0.2rem 0 0.1rem; }
+.author-sub { font-weight: 600; color: var(--ink-soft); margin: 0 0 0.7rem; }
+.author-note { font-size: 0.82rem; color: var(--ink-soft); margin: 0.7rem 0 0; }
+@media (max-width: 620px) { .author-card { grid-template-columns: 1fr; text-align: center; } .author-cover { display: flex; justify-content: center; } }
