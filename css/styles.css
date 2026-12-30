@@ -315,7 +315,7 @@ button { font-family: inherit; }
   position: relative;
   background:
     linear-gradient(100deg, rgba(6, 15, 28, 0.94) 0%, rgba(8, 22, 39, 0.72) 38%, rgba(8, 22, 39, 0.15) 75%, rgba(6, 15, 28, 0.35) 100%),
-    url("../assets/img/ship-exterior.jpg") right center / cover no-repeat;
+    url("../assets/img/ship-exterior.webp") right center / cover no-repeat;
   color: var(--white);
   padding: var(--space-7) 0 var(--space-7);
   overflow: hidden;
@@ -1197,7 +1197,7 @@ blockquote.quote-card {
 .hero.charity-hero {
   background:
     linear-gradient(180deg, rgba(6, 15, 28, 0.5) 0%, rgba(6, 15, 28, 0.32) 45%, rgba(6, 15, 28, 0.7) 100%),
-    url("../assets/img/charity-hero.jpg") center 32% / cover no-repeat;
+    url("../assets/img/charity-hero.webp") center 32% / cover no-repeat;
 }
 /* Lighter photo behind the hero, so the text gets a little shadow to stay crisp */
 .charity-hero .hero-script,
@@ -1304,7 +1304,7 @@ blockquote.quote-card {
 .cta-banner {
   background:
     linear-gradient(100deg, rgba(6, 15, 28, 0.9), rgba(8, 22, 39, 0.65)),
-    url("../assets/img/pool-deck.jpg") center 60% / cover no-repeat;
+    url("../assets/img/pool-deck.webp") center 60% / cover no-repeat;
   border: 1px solid rgba(201, 165, 69, 0.5);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
@@ -1390,7 +1390,7 @@ blockquote.quote-card {
 .page-hero {
   background:
     linear-gradient(100deg, rgba(6, 15, 28, 0.92), rgba(8, 22, 39, 0.75)),
-    url("../assets/img/ship-exterior.jpg") center 30% / cover no-repeat;
+    url("../assets/img/ship-exterior.webp") center 30% / cover no-repeat;
   color: var(--white);
   padding: var(--space-6) 0 var(--space-5);
   text-align: center;
@@ -1416,7 +1416,7 @@ blockquote.quote-card {
 .footer-cta {
   background:
     linear-gradient(to bottom, rgba(6, 15, 28, 0.55), rgba(6, 15, 28, 0.9)),
-    url("../assets/img/five-oclock-somewhere.jpg") center 40% / cover no-repeat;
+    url("../assets/img/five-oclock-somewhere.webp") center 40% / cover no-repeat;
   text-align: center;
   padding: var(--space-6) 0;
   color: var(--white);
@@ -1686,7 +1686,7 @@ blockquote.quote-card {
     display: block;
     width: 100%;
     height: min(68vw, 430px);
-    background: url("../assets/img/ship-exterior.jpg") 50% 45% / cover no-repeat;
+    background: url("../assets/img/ship-exterior.webp") 50% 45% / cover no-repeat;
     -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
             mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
   }
