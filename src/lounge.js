@@ -82,6 +82,36 @@ function esc(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+// Guest pages use the smaller WebP copy of these pictures. Emails and link previews keep the original
+// (some mail apps cannot show WebP), so only page code calls pic().
+const WEBP_TWINS = new Set([
+  '/assets/img/cfc-logo-transparent.png',
+  '/assets/img/events/black-friday-square.jpg',
+  '/assets/img/events/black-friday/beverage-chill.jpg',
+  '/assets/img/events/black-friday/couples-massage.jpg',
+  '/assets/img/events/black-friday/photo-package.jpg',
+  '/assets/img/events/black-friday/steakhouse.jpg',
+  '/assets/img/events/black-friday/swedish-massage.jpg',
+  '/assets/img/events/cyber-week-square.jpg',
+  '/assets/img/events/jimmy-and-me-giveaway-730.jpg',
+  '/assets/img/events/jimmy-and-me-giveaway.jpg',
+  '/assets/img/events/jimmy-and-me.jpg',
+  '/assets/img/events/ocho-rios-beach-party.jpg',
+  '/assets/img/events/ocho-rios-excursions.jpg',
+  '/assets/img/logo-drifters.jpg',
+  '/assets/img/shop/jimmy-and-me-cover.jpg',
+  '/assets/img/shop/keycard-holder.jpg',
+  '/assets/img/shop/koozie-cruising-for-change.jpg',
+  '/assets/img/shop/koozie.jpg',
+  '/assets/img/shop/shirt-cruising-for-change-front-back.jpg',
+  '/assets/img/shop/shirt-cruising-for-change-front.jpg',
+  '/assets/img/shop/shirt-drifters-front-back.jpg',
+  '/assets/img/shop/shirt-drifters-front.jpg'
+]);
+function pic(src) {
+  const s = String(src == null ? '' : src);
+  return WEBP_TWINS.has(s) ? s.replace(/\.(jpg|png)$/, '.webp') : s;
+}
 function redirect(to, extraHeaders) {
   return new Response(null, { status: 303, headers: Object.assign({ Location: to }, extraHeaders || {}) });
 }
@@ -173,7 +203,7 @@ async function viewer(request, env, url) {
 
 // ---- shared page chrome ----
 const CSS = `
-  .lg-hero { background: linear-gradient(100deg, rgba(6,15,28,.95) 0%, rgba(6,15,28,.84) 48%, rgba(6,15,28,.58) 100%), url("/assets/img/ship-exterior.jpg") center 62%/cover no-repeat; color:#fff; padding: 4rem 0 3.5rem; }
+  .lg-hero { background: linear-gradient(100deg, rgba(6,15,28,.95) 0%, rgba(6,15,28,.84) 48%, rgba(6,15,28,.58) 100%), url("/assets/img/ship-exterior.webp") center 62%/cover no-repeat; color:#fff; padding: 4rem 0 3.5rem; }
   .lg-hero .container { display:grid; grid-template-columns: 1.3fr 1fr; gap:2rem; align-items:center; }
   .lg-hero h1 { margin:.2rem 0 .6rem; color:#fff; }
   .lg-hero .hero-lede { color:rgba(255,255,255,.86); }
@@ -383,7 +413,7 @@ const CSS = `
   @media (max-width: 760px) { .lg-you { grid-template-columns:1fr; margin-top:1rem; } }
   .lg-empty { color:var(--ink-soft); text-align:center; padding:1rem 0; }
   .bg-navy .lg-empty { color:rgba(255,255,255,.6); }
-  .lg-gate { min-height:70vh; display:flex; align-items:center; justify-content:center; padding:3rem 1rem; background:linear-gradient(180deg, rgba(6,15,28,.82), rgba(6,15,28,.90)), url("/assets/img/ship-exterior.jpg") center 60%/cover no-repeat; }
+  .lg-gate { min-height:70vh; display:flex; align-items:center; justify-content:center; padding:3rem 1rem; background:linear-gradient(180deg, rgba(6,15,28,.82), rgba(6,15,28,.90)), url("/assets/img/ship-exterior.webp") center 60%/cover no-repeat; }
   .lg-card { background:var(--cream); color:var(--ink); border-radius:14px; padding:2.2rem 2rem; max-width:460px; width:100%; box-shadow:0 30px 70px rgba(0,0,0,.45); text-align:center; }
   .lg-card .lock { width:54px; height:54px; border-radius:50%; background:var(--navy-900); color:var(--gold); display:inline-flex; align-items:center; justify-content:center; font-size:1.4rem; margin-bottom:.6rem; }
   .lg-card h1 { font-family:var(--font-display); font-size:1.5rem; margin:.2rem 0 .3rem; color:var(--navy-900); }
@@ -413,7 +443,7 @@ function head(title) {
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Great+Vibes&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/styles.css"><style>${CSS}</style></head><body>
 <header class="site-header" id="siteHeader"><nav class="nav container">
-  <a href="/" class="brand"><img class="brand-mark" src="/assets/img/logo-drifters.jpg" alt="Parrot Head Drifters logo"><span class="brand-text"><span class="brand-top">International</span><span class="brand-main">Parrothead Day</span><span class="brand-sub">Cruise 2027</span></span></a>
+  <a href="/" class="brand"><img class="brand-mark" src="/assets/img/logo-drifters.webp" alt="Parrot Head Drifters logo"><span class="brand-text"><span class="brand-top">International</span><span class="brand-main">Parrothead Day</span><span class="brand-sub">Cruise 2027</span></span></a>
   <button class="nav-toggle" id="navToggle" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navLinks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
   <div class="nav-links" id="navLinks"><div class="nav-item has-menu"><button class="nav-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">The Cruise<svg class="caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="nav-menu"><a href="/#experience">Experience</a><a href="/#itinerary">Itinerary</a><a href="/#ship">The Ship</a></div></div><a href="/pricing">Cabins &amp; Pricing</a><a href="/charity">Cruising for Change</a><a href="/faq">FAQ</a><div class="nav-item has-menu"><button class="nav-menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Contact<svg class="caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="nav-menu"><a href="/contact">Contact Us</a><a href="/team">Travel Advisors</a></div></div><a href="/drifters" class="nav-lounge" aria-current="page">Drifters Dive Bar</a><a href="/contact" class="btn btn-gold">Reserve Your Cabin</a></div>
 </nav></header>
@@ -627,7 +657,7 @@ function loungePage(who, settings, posts, events, dates, links, pass, extra) {
     : `<div class="lg-pinned"><span class="tag">Welcome</span><h3>You're in.</h3><p>News, the schedule and every deadline for our sailing live here. Check back often.</p></div>`;
 
   const postCards = posts.length
-    ? posts.map((p) => `<div class="card lg-post">${p.image_url ? `<img class="pic${p.signup_label ? ' poster' : ''}" src="${esc(p.image_url)}" alt="" loading="lazy">` : ''}<span class="date">${fmtDate(p.post_date)}</span><h3>${esc(p.title)}</h3><p>${esc(excerpt(p.body))}</p>${p.link_label && p.link_url ? `<a class="btn-signup" style="margin-bottom:.6rem;" href="${esc(withPass(p.link_url, sfx))}">${esc(p.link_label)}</a>` : ''}${p.signup_label ? `<a class="btn-signup" href="/drifters/post/${esc(p.id)}${sfx}#signup">${esc(p.signup_label)}${extra && extra.signed && extra.signed[p.id] ? ' &#10003;' : ''}</a>` : ''}<a href="/drifters/post/${esc(p.id)}${sfx}">Read more &rarr;</a></div>`).join('')
+    ? posts.map((p) => `<div class="card lg-post">${p.image_url ? `<img class="pic${p.signup_label ? ' poster' : ''}" src="${esc(pic(p.image_url))}" alt="" loading="lazy">` : ''}<span class="date">${fmtDate(p.post_date)}</span><h3>${esc(p.title)}</h3><p>${esc(excerpt(p.body))}</p>${p.link_label && p.link_url ? `<a class="btn-signup" style="margin-bottom:.6rem;" href="${esc(withPass(p.link_url, sfx))}">${esc(p.link_label)}</a>` : ''}${p.signup_label ? `<a class="btn-signup" href="/drifters/post/${esc(p.id)}${sfx}#signup">${esc(p.signup_label)}${extra && extra.signed && extra.signed[p.id] ? ' &#10003;' : ''}</a>` : ''}<a href="/drifters/post/${esc(p.id)}${sfx}">Read more &rarr;</a></div>`).join('')
     : '<p class="lg-empty">No news yet. Watch this space.</p>';
 
   const byDay = new Map();
@@ -706,7 +736,7 @@ function parseOptions(text) {
 }
 
 function optionRows(opts, saved, live) {
-  return opts.map((o, i) => `<div class="lg-opt">${o.image ? `<img src="${esc(o.image)}" alt="" loading="lazy">` : ''}<div class="t"><b>${esc(o.label)}</b>${o.price ? `<span class="p">${esc(o.price)}</span>` : ''}${o.note ? `<span class="n">${esc(o.note)}</span>` : ''}</div>${live ? `<label class="qty">Qty<select class="oq" data-i="${i}" aria-label="Quantity: ${esc(o.label)}">${[0, 1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}"${(saved[o.label] || 0) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}</div>`).join('');
+  return opts.map((o, i) => `<div class="lg-opt">${o.image ? `<img src="${esc(pic(o.image))}" alt="" loading="lazy">` : ''}<div class="t"><b>${esc(o.label)}</b>${o.price ? `<span class="p">${esc(o.price)}</span>` : ''}${o.note ? `<span class="n">${esc(o.note)}</span>` : ''}</div>${live ? `<label class="qty">Qty<select class="oq" data-i="${i}" aria-label="Quantity: ${esc(o.label)}">${[0, 1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}"${(saved[o.label] || 0) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}</div>`).join('');
 }
 
 // The release or terms text an admin pasted: blank lines separate paragraphs, nothing else is interpreted.
@@ -892,7 +922,7 @@ function postPage(who, post, pass, extra) {
   <p><a href="/drifters${sfx}">&larr; Back to the Dive Bar</a></p>
   <span class="date">${fmtDate(post.post_date)}</span>
   <h1 style="margin:.3rem 0 1.2rem;">${esc(post.title)}</h1>
-  ${post.image_url ? `<img class="hero-pic${post.signup_label ? ' poster' : ''}" src="${esc(post.image_url)}" alt="${esc(post.image_alt || '')}">` : ''}
+  ${post.image_url ? `<img class="hero-pic${post.signup_label ? ' poster' : ''}" src="${esc(pic(post.image_url))}" alt="${esc(post.image_alt || '')}">` : ''}
   <div class="body">${richText(post.body) || '<p class="lg-empty">This post has no text yet.</p>'}</div>
   ${post.link_label && post.link_url ? `<p style="margin:1.4rem 0;"><a class="btn btn-gold" href="${esc(withPass(post.link_url, sfx))}">${esc(post.link_label)}</a></p>` : ''}
   ${signupBlock(post, extra, pass)}
@@ -1300,7 +1330,7 @@ function shopPage(whoName, pass, c) {
   ].join('');
   const bookUrl = /^https:\/\/[^\s"<>]+$/.test(String(c.settings.shop_book_url || '')) ? c.settings.shop_book_url : '';
   const book = c.settings.shop_book_on === '1' && bookUrl && c.settings.shop_book_title ? `<div class="shop-book">
-    ${c.settings.shop_book_image ? `<div class="cv"><a href="${esc(bookUrl)}" target="_blank" rel="noopener sponsored"><img src="${esc(c.settings.shop_book_image)}" alt="Cover of ${esc(c.settings.shop_book_title)}"></a></div>` : ''}
+    ${c.settings.shop_book_image ? `<div class="cv"><a href="${esc(bookUrl)}" target="_blank" rel="noopener sponsored"><img src="${esc(pic(c.settings.shop_book_image))}" alt="Cover of ${esc(c.settings.shop_book_title)}"></a></div>` : ''}
     <div>
       ${c.settings.shop_book_badge ? `<span class="badge">${esc(c.settings.shop_book_badge)}</span>` : ''}
       <h2>${esc(c.settings.shop_book_title)}</h2>
@@ -1311,7 +1341,7 @@ function shopPage(whoName, pass, c) {
     </div>
   </div>` : '';
   const cards = c.items.length
-    ? c.items.map((it) => `<div class="shop-card"><div class="ph">${it.image_url ? `<img src="${esc(it.image_url)}" alt="${esc(it.name)}" loading="lazy">` : 'Photo coming'}</div><div class="b">
+    ? c.items.map((it) => `<div class="shop-card"><div class="ph">${it.image_url ? `<img src="${esc(pic(it.image_url))}" alt="${esc(it.name)}" loading="lazy">` : 'Photo coming'}</div><div class="b">
       <h3>${esc(it.name)}</h3><span class="pr">${esc(money(it.price_cents))}</span>
       ${it.maker ? `<span class="by">Handmade by ${esc(it.maker)}</span>` : ''}
       ${!pre && it.charity_cents > 0 ? `<span class="give">All proceeds go to Cruising for Change</span>` : ''}
