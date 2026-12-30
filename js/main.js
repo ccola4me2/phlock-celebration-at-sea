@@ -226,3 +226,38 @@ document.querySelectorAll('.venues-more').forEach((btn) => {
     btn.textContent = open ? btn.dataset.less : btn.dataset.more;
   });
 });
+
+// Ship video: a visible Pause / Play button (the video autoplays, muted, on a loop).
+(function () {
+  const frame = document.querySelector('.ship-video iframe');
+  const btn = document.getElementById('shipVideoToggle');
+  if (!frame || !btn) return;
+  const ORIGIN = 'https://player.vimeo.com';
+  const label = btn.querySelector('.vt-label');
+  let paused = false;
+  const send = (method, value) => {
+    if (frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(value === undefined ? { method } : { method, value }), ORIGIN);
+  };
+  const show = (isPaused) => {
+    paused = isPaused;
+    btn.setAttribute('aria-pressed', isPaused ? 'true' : 'false');
+    btn.setAttribute('aria-label', isPaused ? 'Play the ship video' : 'Pause the ship video');
+    label.textContent = isPaused ? 'Play' : 'Pause';
+  };
+  window.addEventListener('message', (e) => {
+    if (e.origin !== ORIGIN) return;
+    let d = e.data;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch (err) { return; } }
+    if (!d || typeof d !== 'object') return;
+    if (d.event === 'ready') { send('addEventListener', 'play'); send('addEventListener', 'pause'); btn.hidden = false; }
+    else if (d.event === 'play') show(false);
+    else if (d.event === 'pause') show(true);
+  });
+  btn.addEventListener('click', () => send(paused ? 'play' : 'pause'));
+  const hello = () => { send('ping'); send('addEventListener', 'play'); send('addEventListener', 'pause'); };
+  frame.addEventListener('load', () => {
+    hello();
+    // People who ask their device for less motion get a paused video.
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { send('pause'); show(true); btn.hidden = false; }
+  });
+})();

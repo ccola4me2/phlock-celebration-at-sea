@@ -1789,3 +1789,13 @@ blockquote.quote-card {
   .venues-open .venue-extra { display: block; }
   .venues-more-wrap { display: block; text-align: center; margin-top: var(--space-3); }
 }
+
+/* Pause / play button on the ship video (Dec 2026) */
+.video-toggle { position: absolute; top: 0.7rem; right: 0.7rem; z-index: 2; display: inline-flex; align-items: center; gap: 0.45rem; min-height: 44px; padding: 0 1rem 0 0.8rem; border: 1px solid rgba(201, 165, 69, 0.7); border-radius: 999px; background: rgba(6, 15, 28, 0.78); color: #fff; font: 600 0.82rem/1 var(--font-body, inherit); letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; backdrop-filter: blur(4px); }
+.video-toggle[hidden] { display: none; }
+.video-toggle:hover, .video-toggle:focus-visible { background: rgba(6, 15, 28, 0.95); border-color: var(--gold-light); }
+.video-toggle:focus-visible { outline: 2px solid var(--gold-light); outline-offset: 2px; }
+.video-toggle svg { width: 16px; height: 16px; fill: var(--gold-light); }
+.video-toggle .ic-play { display: none; }
+.video-toggle[aria-pressed="true"] .ic-pause { display: none; }
+.video-toggle[aria-pressed="true"] .ic-play { display: block; }
