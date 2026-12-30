@@ -1763,3 +1763,31 @@ blockquote.quote-card {
   .why-item { flex-direction: row; align-items: flex-start; gap: 0.9rem; padding: 1rem; }
   .why-icon { width: 42px; height: 42px; flex-shrink: 0; }
 }
+
+/* Home page layout (Dec 2026) */
+.hero-talk { margin: 1rem 0 0; font-size: 0.95rem; color: rgba(255,255,255,0.85); }
+.hero-talk a { color: var(--gold-light); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; display: inline-block; padding: 0.35rem 0; margin-left: 0.2rem; }
+.hero-talk a:hover { color: #fff; }
+@media (max-width: 768px) { .hero-talk a { padding: 0.6rem 0; } }
+/* Ten photos: the first is a big 2x2 tile and the last a full-width banner, so every row is full */
+.grid-photos { display: grid; gap: var(--space-3); grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.grid-photos .photo-card:first-child { grid-column: span 2; grid-row: span 2; aspect-ratio: auto; }
+.grid-photos .photo-card:last-child { grid-column: 1 / -1; aspect-ratio: 4 / 1; }
+.grid-photos .photo-card:first-child img, .grid-photos .photo-card:last-child img { position: absolute; inset: 0; }
+.grid-photos .photo-card:last-child img { object-position: 50% 35%; }
+@media (max-width: 960px) {
+  .grid-photos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-photos .photo-card:first-child { grid-row: auto; aspect-ratio: 16 / 9; }
+  .grid-photos .photo-card:last-child { aspect-ratio: 16 / 8; }
+}
+@media (max-width: 620px) {
+  .grid-photos { grid-template-columns: minmax(0, 1fr); }
+  .grid-photos .photo-card:first-child, .grid-photos .photo-card:last-child { grid-column: auto; aspect-ratio: 16 / 10; }
+}
+/* Venues: on phones show three, with a button for the rest */
+.venues-more-wrap { display: none; }
+@media (max-width: 620px) {
+  .venue-extra { display: none; }
+  .venues-open .venue-extra { display: block; }
+  .venues-more-wrap { display: block; text-align: center; margin-top: var(--space-3); }
+}

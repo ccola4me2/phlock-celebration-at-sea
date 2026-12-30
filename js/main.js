@@ -216,3 +216,13 @@ document.querySelectorAll('table.pricing-table').forEach((t) => {
     [...r.children].forEach((c, i) => { if (heads[i]) c.setAttribute('data-label', heads[i]); });
   });
 });
+
+// Venues: phones show three, the button reveals the rest.
+document.querySelectorAll('.venues-more').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const grid = btn.closest('.container').querySelector('.grid');
+    const open = grid.classList.toggle('venues-open');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? btn.dataset.less : btn.dataset.more;
+  });
+});
