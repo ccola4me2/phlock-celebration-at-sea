@@ -1747,3 +1747,19 @@ blockquote.quote-card {
   .fb-crew .card p a { display: inline-block; padding: 0.55rem 0; }
   .fb-foot a { display: inline-block; padding: 0.6rem 0.2rem; }
 }
+
+/* Why book with the Drifters strip (Dec 2026) */
+.why-strip { background: var(--cream-dark); }
+.why-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); list-style: none; margin: 0; padding: 0; }
+.why-item { display: flex; flex-direction: column; gap: 0.7rem; background: var(--white); border: 1px solid var(--cream-dark); border-radius: var(--radius-md); padding: var(--space-3); box-shadow: var(--shadow-sm); }
+.why-icon { width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: rgba(201, 165, 69, 0.16); color: var(--gold-dark, var(--gold)); }
+.why-icon svg { width: 22px; height: 22px; }
+.why-item h3 { font-size: 1rem; letter-spacing: 0.06em; margin: 0 0 0.35em; }
+.why-item p { color: var(--ink-soft); font-size: 0.93rem; margin: 0; line-height: 1.5; }
+.why-cta { text-align: center; margin-top: var(--space-4); }
+@media (max-width: 960px) { .why-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) {
+  .why-grid { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .why-item { flex-direction: row; align-items: flex-start; gap: 0.9rem; padding: 1rem; }
+  .why-icon { width: 42px; height: 42px; flex-shrink: 0; }
+}
