@@ -208,3 +208,11 @@ if (stickyCta && siteFooter && 'IntersectionObserver' in window) {
   );
   io.observe(siteFooter);
 }
+
+// Pricing tables: copy each column heading onto its cells so phones can show every row as a labelled card.
+document.querySelectorAll('table.pricing-table').forEach((t) => {
+  const heads = [...t.querySelectorAll('thead th')].map((h) => h.textContent.trim());
+  t.querySelectorAll('tbody tr').forEach((r) => {
+    [...r.children].forEach((c, i) => { if (heads[i]) c.setAttribute('data-label', heads[i]); });
+  });
+});

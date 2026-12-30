@@ -1693,3 +1693,32 @@ blockquote.quote-card {
   .hero-home .hero-wrap { margin-top: -2.2rem; position: relative; }
   .hero-home .hero-logo { position: absolute; top: calc(-1 * min(68vw, 430px) + 3.1rem); left: 1rem; width: 84px; order: 0; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.55)); z-index: 3; }
 }
+
+/* Phone polish (Dec 2026) */
+@media (max-width: 620px) {
+  /* Tagline band: two tidy rows instead of three words and one orphan */
+  .vibes-strip ul { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem 0.5rem; justify-items: center; }
+  .vibes-strip li { letter-spacing: 0.14em; font-size: 0.76rem; }
+  .vibes-strip li:not(:last-child)::after { display: none; }
+
+  /* Pricing tables: each row becomes a card so the prices are never off-screen */
+  table.pricing-table, table.pricing-table tbody, table.pricing-table tr, table.pricing-table td { display: block; width: 100%; }
+  table.pricing-table thead { display: none; }
+  table.pricing-table tr { padding: 0.9rem 1.1rem; border-bottom: 1px solid var(--cream-dark); }
+  table.pricing-table tr:last-child { border-bottom: none; }
+  table.pricing-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.25rem 0; border: none; text-align: right; }
+  table.pricing-table td::before { content: attr(data-label); flex-shrink: 0; text-align: left; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+  table.pricing-table td:first-child { display: block; text-align: left; font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; color: var(--navy-800); padding-bottom: 0.35rem; }
+  table.pricing-table td:first-child::before { content: none; }
+  table.pricing-table td[data-label="Per-Person Breakdown"] { flex-direction: column; align-items: flex-start; gap: 0.15rem; text-align: left; }
+  table.pricing-table td[data-label="Description"] { display: block; text-align: left; font-size: 0.9rem; color: var(--ink-soft); }
+  table.pricing-table td[data-label="Description"]::before { content: none; }
+  table.pricing-table td:last-child { margin-top: 0.3rem; padding-top: 0.5rem; border-top: 1px dashed var(--cream-dark); font-weight: 700; color: var(--navy-800); font-size: 1.05rem; }
+}
+
+/* Phone bar: keep "7 nights . June 2027" on one line on small phones */
+.sticky-cta-info em { white-space: nowrap; }
+@media (max-width: 400px) {
+  .sticky-cta-info em { font-size: 0.62rem; letter-spacing: 0.06em; }
+  .sticky-cta-btn { font-size: 0.74rem; padding: 0.75em 0.95em; }
+}
