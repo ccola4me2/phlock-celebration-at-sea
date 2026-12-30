@@ -1722,3 +1722,22 @@ blockquote.quote-card {
   .sticky-cta-info em { font-size: 0.62rem; letter-spacing: 0.06em; }
   .sticky-cta-btn { font-size: 0.74rem; padding: 0.75em 0.95em; }
 }
+
+/* Contact form and links on phones (Dec 2026) */
+@media (max-width: 640px) {
+  /* 1fr let the fields keep their default width and widen the whole page; minmax(0, 1fr) lets them shrink to fit */
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-field input, .form-field select, .form-field textarea { min-width: 0; max-width: 100%; }
+  /* Long email addresses wrap inside their card instead of poking out */
+  .contact-card a, .team-meta a { overflow-wrap: anywhere; }
+  /* Icon above the text so full email addresses fit on one line */
+  .contact-card { flex-direction: column; gap: 0.6rem; }
+}
+/* Bigger tap targets for phone numbers, emails and footer links on touch screens */
+@media (max-width: 768px) {
+  .contact-card p { margin-bottom: 0; }
+  .contact-card a, .team-meta a { display: inline-block; padding: 0.5rem 0; }
+  .team-meta { gap: 0; }
+  .footer-col ul { gap: 0; }
+  .footer-col li a { display: inline-block; padding: 0.55rem 0; }
+}
