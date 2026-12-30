@@ -1677,3 +1677,19 @@ blockquote.quote-card {
   .hero-home { padding: var(--space-5) 0 var(--space-6); }
   .hero-home .hero-wrap { gap: var(--space-3); }
 }
+
+/* Phone hero (home page only): the ship is its own full-width picture on top, fading into navy */
+@media (max-width: 960px) {
+  .hero-home { background: var(--navy-900); padding: 0 0 var(--space-6); }
+  .hero-home::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: min(68vw, 430px);
+    background: url("../assets/img/ship-exterior.jpg") 50% 45% / cover no-repeat;
+    -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+            mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+  }
+  .hero-home .hero-wrap { margin-top: -2.2rem; position: relative; }
+  .hero-home .hero-logo { position: absolute; top: calc(-1 * min(68vw, 430px) + 3.1rem); left: 1rem; width: 84px; order: 0; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.55)); z-index: 3; }
+}
