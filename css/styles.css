@@ -1647,3 +1647,33 @@ blockquote.quote-card {
 .author-sub { font-weight: 600; color: var(--ink-soft); margin: 0 0 0.7rem; }
 .author-note { font-size: 0.82rem; color: var(--ink-soft); margin: 0.7rem 0 0; }
 @media (max-width: 620px) { .author-card { grid-template-columns: 1fr; text-align: center; } .author-cover { display: flex; justify-content: center; } }
+
+
+/* Home page refinements (Dec 2026) */
+/* Hero price line */
+.hero-from { margin: 0.2rem 0 1.1rem; font-size: 1.02rem; color: rgba(255,255,255,0.9); }
+.hero-from strong { color: var(--gold-light); font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; margin: 0 0.15rem; }
+.hero-from a { color: var(--gold-light); margin-left: 0.6rem; font-size: 0.86rem; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.hero-from a:hover { color: #fff; }
+
+/* Author strip under the vibes band */
+.author-strip { display: flex; align-items: center; justify-content: center; gap: 0.8rem; padding: 0.8rem var(--space-3, 1rem); background: linear-gradient(90deg, var(--gold), var(--gold-light), var(--gold)); color: var(--navy-900); text-decoration: none; font-size: 0.95rem; text-align: center; }
+.author-strip:hover { filter: brightness(1.06); }
+.author-strip-tag { background: var(--navy-900); color: var(--gold-light); font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; padding: 0.25em 0.7em; border-radius: 999px; flex-shrink: 0; }
+.author-strip-go { font-weight: 700; flex-shrink: 0; }
+@media (max-width: 620px) { .author-strip { font-size: 0.84rem; gap: 0.55rem; padding: 0.7rem 0.9rem; } }
+
+/* Photo card captions: stronger scrim and shadow so light photos stay readable */
+.photo-card figcaption { padding-top: 3.6rem; background: linear-gradient(to top, rgba(6,15,28,0.96) 0%, rgba(6,15,28,0.82) 45%, rgba(6,15,28,0.35) 78%, transparent 100%); }
+.photo-card figcaption strong { text-shadow: 0 1px 3px rgba(0,0,0,0.7); }
+.photo-card figcaption span { color: rgba(255,255,255,0.92); text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
+
+/* Phone hero (home page only): headline first, small logo above it, credit badge after the buttons */
+@media (max-width: 960px) {
+  .hero-side { display: contents; }
+  .hero-logo { order: -1; width: 104px; justify-self: start; }
+  .hero-inner { order: 0; }
+  .hero-offer { order: 1; justify-self: start; }
+  .hero-home { padding: var(--space-5) 0 var(--space-6); }
+  .hero-home .hero-wrap { gap: var(--space-3); }
+}
