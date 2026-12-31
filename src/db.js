@@ -462,6 +462,23 @@ export async function listLeads(db, opts = {}) {
   return rows.results || [];
 }
 
+const MERGE_COLS = ['first_name', 'last_name', 'email', 'phone', 'state', 'cabin', 'message', 'status', 'assigned_to', 'notes', 'drip_status', 'drip_next_at', 'unsubscribed_at', 'unsub_token'];
+
+/**
+ * Merges repeat leads: the kept lead takes the combined details and the others are deleted, in one batch so it all happens
+ * or none of it does. Nothing else in the database points at a lead id.
+ */
+export function mergeLeads(db, targetId, f, deleteIds) {
+  const cols = [];
+  const args = [];
+  for (const k of MERGE_COLS) if (f[k] !== undefined) { cols.push(`${k} = ?`); args.push(f[k]); }
+  cols.push('updated_at = ?');
+  args.push(Date.now(), targetId);
+  const stmts = [db.prepare(`UPDATE leads SET ${cols.join(', ')} WHERE id = ?`).bind(...args)];
+  for (const id of deleteIds) stmts.push(db.prepare('DELETE FROM leads WHERE id = ? AND id <> ?').bind(id, targetId));
+  return db.batch(stmts);
+}
+
 export function deleteLead(db, id) {
   return db.prepare('DELETE FROM leads WHERE id = ?').bind(id).run();
 }

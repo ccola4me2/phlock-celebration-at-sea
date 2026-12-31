@@ -14,6 +14,7 @@ import {
   handleDeleteLead,
   handleImportLeads,
   handleAdminCreateLead,
+  handleMergeLeads,
 } from './leads.js';
 import {
   handleListCabins,
@@ -131,6 +132,8 @@ export default {
       return handleUpdateLead(request, env);
     if (path === '/api/admin/leads/delete' && request.method === 'POST')
       return handleDeleteLead(request, env);
+    if (path === '/api/admin/leads/merge' && request.method === 'POST')
+      return handleMergeLeads(request, env);
     if (path === '/api/admin/leads/import' && request.method === 'POST')
       return handleImportLeads(request, env);
     if (path === '/api/admin/leads/create' && request.method === 'POST')

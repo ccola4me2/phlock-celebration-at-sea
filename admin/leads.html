@@ -26,6 +26,16 @@
   <div class="a-who" id="aWho"></div>
 </div>
 
+<style>
+.mrg-bar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fbf6e6;border:1px solid #e3d3a0;border-radius:10px;padding:.55rem .9rem;margin:0 0 .8rem;}
+.mrg-panel{border:2px solid var(--a-gold);border-radius:12px;padding:1rem 1.1rem;margin:0 0 1rem;background:#fff;}
+.mrg-panel h3{margin:0 0 .2rem;font-size:1.05rem;}
+.mrg-grid{display:grid;grid-template-columns:8.5rem 1fr;gap:.35rem .8rem;margin:.7rem 0;font-size:.92rem;}
+.mrg-grid dt{color:var(--a-soft);}
+.mrg-grid dd{margin:0;white-space:pre-wrap;}
+.mrg-from{font-size:.85rem;margin:.5rem 0;padding-left:1.1rem;}
+.dup-tag{display:inline-block;margin-top:.25rem;font-size:.75rem;font-weight:600;color:#8a6d1f;background:#fbf6e6;border:1px solid #e3d3a0;border-radius:6px;padding:.05rem .4rem;}
+</style>
 <div class="a-wrap">
   <h1 class="a-h1">Leads</h1>
   <p class="a-lede">Every inquiry from the website, in one place. Update status, assign an advisor, and add notes.</p>
@@ -64,9 +74,11 @@
   </div>
 
   <div class="a-card" style="overflow-x:auto;">
+    <div class="mrg-bar" id="mrgBar" hidden><span id="mrgMsg"></span><button class="a-btn" id="mrgOpen" type="button">Merge these leads</button></div>
+    <div class="mrg-panel" id="mrgPanel" hidden></div>
     <table class="a-table" id="leadsTable">
       <thead><tr>
-        <th>Date</th><th>Name &amp; Contact</th><th>Cabin</th><th>Came From</th>
+        <th title="Tick two or more entries of the same person to merge them"></th><th>Date</th><th>Name &amp; Contact</th><th>Cabin</th><th>Came From</th>
         <th>Status</th><th>Assigned</th><th></th>
       </tr></thead>
       <tbody></tbody>
@@ -204,16 +216,66 @@
     return '';
   }
 
+  // ---- merging repeat entries of one person ----
+  var picked = {};      // lead id -> a key for the person (email, else phone)
+  var mrgStatus = '';
+  function personKey(l) { return String(l.email || '').trim().toLowerCase() || String(l.phone || '').replace(/\D/g, ''); }
+  function pickedIds() { return Object.keys(picked); }
+  function updateMergeBar() {
+    var ids = pickedIds();
+    $('mrgBar').hidden = ids.length === 0;
+    $('mrgMsg').textContent = ids.length === 1 ? 'Tick one more entry of the same person to merge them.' : ids.length + ' entries picked.';
+    $('mrgOpen').hidden = ids.length < 2;
+  }
+  function closeMerge() { $('mrgPanel').hidden = true; $('mrgPanel').innerHTML = ''; }
+  async function previewMerge() {
+    var res = await fetch('/api/admin/leads/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: pickedIds(), status: mrgStatus || undefined, preview: true }) });
+    var d = await res.json().catch(function () { return {}; });
+    var box = $('mrgPanel');
+    box.hidden = false;
+    if (!res.ok) { box.innerHTML = '<h3>Merge leads</h3><p class="a-msg err">' + esc(d.error || 'Could not work that out.') + '</p><button class="a-btn a-btn-ghost" id="mrgCancel" type="button">Close</button>'; $('mrgCancel').onclick = closeMerge; return; }
+    var f = d.fields;
+    box.innerHTML = '<h3>Merge ' + d.lines.length + ' entries into one lead</h3>' +
+      '<div class="a-hint">The oldest entry is kept, so the first contact and where they first came from stay as they were. The newer entries are copied into it and then deleted.</div>' +
+      '<ul class="mrg-from">' + d.lines.map(function (l) { return '<li>' + fmtDate(l.created_at) + ', ' + esc(cap(l.status)) + ', came from: ' + esc(l.came_from) + (l.kept ? ' <strong>(kept)</strong>' : '') + '</li>'; }).join('') + '</ul>' +
+      '<dl class="mrg-grid">' +
+      '<dt>Name</dt><dd>' + esc((f.first_name || '') + ' ' + (f.last_name || '')) + '</dd>' +
+      '<dt>Contact</dt><dd>' + esc([f.email, f.phone, f.state].filter(Boolean).join(', ')) + '</dd>' +
+      '<dt>Cabin</dt><dd>' + esc(f.cabin || 'not chosen') + '</dd>' +
+      '<dt>Status</dt><dd><select class="a-input" id="mrgStatusSel" style="max-width:180px;padding:0.4em;">' + STATUSES.map(function (s) { return '<option value="' + s + '"' + (f.status === s ? ' selected' : '') + '>' + cap(s) + '</option>'; }).join('') + '</select></dd>' +
+      '<dt>Assigned to</dt><dd>' + esc(f.assigned_to || 'Unassigned') + '</dd>' +
+      '<dt>Messages</dt><dd>' + (f.message ? esc(f.message) : '<em>none</em>') + '</dd>' +
+      '<dt>Notes</dt><dd>' + (f.notes ? esc(f.notes) : '<em>none</em>') + '</dd>' +
+      '<dt>Drip emails</dt><dd>' + esc(d.drip_note) + '</dd>' +
+      '</dl>' +
+      '<div style="display:flex;gap:.5rem;flex-wrap:wrap;"><button class="a-btn" id="mrgGo" type="button">Merge these leads</button><button class="a-btn a-btn-ghost" id="mrgCancel" type="button">Not now</button></div>' +
+      '<div class="a-msg err" id="mrgErr" hidden></div>';
+    $('mrgStatusSel').onchange = function () { mrgStatus = this.value; previewMerge(); };
+    $('mrgCancel').onclick = closeMerge;
+    $('mrgGo').onclick = async function () {
+      $('mrgGo').disabled = true;
+      var g = await fetch('/api/admin/leads/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: pickedIds(), status: mrgStatus || undefined }) });
+      var gd = await g.json().catch(function () { return {}; });
+      if (!g.ok) { $('mrgErr').hidden = false; $('mrgErr').textContent = gd.error || 'Could not merge them.'; $('mrgGo').disabled = false; return; }
+      picked = {}; mrgStatus = ''; closeMerge(); load();
+    };
+  }
+  $('mrgOpen').onclick = function () { mrgStatus = ''; previewMerge(); };
+
   function render(leads) {
     var tb = document.querySelector('#leadsTable tbody');
     tb.innerHTML = '';
+    var emailCount = {};
+    leads.forEach(function (l) { var k = String(l.email || '').trim().toLowerCase(); if (k) emailCount[k] = (emailCount[k] || 0) + 1; });
     $('leadsEmpty').hidden = leads.length > 0;
     leads.forEach(function (l) {
       var tr = document.createElement('tr');
       var contact = [l.email, l.phone].filter(Boolean).map(esc).join('<br>');
+      var dupN = l.email ? (emailCount[String(l.email).trim().toLowerCase()] || 0) : 0;
       tr.innerHTML =
+        '<td><input type="checkbox" data-pick="' + l.id + '" data-who="' + esc(personKey(l)) + '" aria-label="Pick this lead to merge"' + (picked[l.id] ? ' checked' : '') + '></td>' +
         '<td style="white-space:nowrap;">' + fmtDate(l.created_at) + '</td>' +
-        '<td><strong>' + esc((l.first_name || '') + ' ' + (l.last_name || '')) + '</strong><br><span style="color:var(--a-soft);font-size:0.82rem;">' + contact + '</span></td>' +
+        '<td><strong>' + esc((l.first_name || '') + ' ' + (l.last_name || '')) + '</strong><br><span style="color:var(--a-soft);font-size:0.82rem;">' + contact + '</span>' + (dupN > 1 ? '<br><span class="dup-tag">' + dupN + ' entries with this email</span>' : '') + '</td>' +
         '<td>' + esc(l.cabin || '—') + '</td>' +
         '<td class="came-from">' + esc(origin(l)) + '</td>' +
         '<td>' + statusSelect(l) + dripTag(l) + '</td>' +
@@ -223,7 +285,7 @@
 
       var detail = document.createElement('tr');
       detail.hidden = true;
-      detail.innerHTML = '<td colspan="7" style="background:var(--a-bg);">' +
+      detail.innerHTML = '<td colspan="8" style="background:var(--a-bg);">' +
         '<div style="padding:0.6rem 0.2rem;">' +
         (l.heard ? '<p style="margin:0 0 0.5rem;"><strong>Heard about us:</strong> ' + esc(l.heard) + '</p>' : '') +
         '<p style="margin:0 0 0.5rem;"><strong>Message:</strong> ' + (l.message ? esc(l.message) : '<em style="color:var(--a-soft);">none</em>') + '</p>' +
@@ -234,6 +296,11 @@
         '</div></td>';
       tb.appendChild(detail);
     });
+
+    tb.querySelectorAll('[data-pick]').forEach(function (c) {
+      c.addEventListener('change', function () { if (c.checked) picked[c.getAttribute('data-pick')] = c.getAttribute('data-who'); else delete picked[c.getAttribute('data-pick')]; closeMerge(); updateMergeBar(); });
+    });
+    updateMergeBar();
 
     // Wire inline controls.
     tb.querySelectorAll('[data-status]').forEach(function (sel) {

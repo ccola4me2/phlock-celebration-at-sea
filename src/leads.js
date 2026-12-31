@@ -3,7 +3,7 @@
 // Admin: GET /api/admin/leads (list/CSV), POST /api/admin/leads/update.
 
 import { requireAdmin } from './auth.js';
-import { ensureSchema, insertLead, getLead, listLeads, updateLead, deleteLead, insertConversion, getCabin } from './db.js';
+import { ensureSchema, insertLead, getLead, listLeads, updateLead, deleteLead, insertConversion, getCabin, mergeLeads } from './db.js';
 import { syncDripForStatus } from './drip.js';
 import { json, parseCookies } from './util.js';
 
@@ -300,6 +300,98 @@ export async function handleAdminCreateLead(request, env) {
   if (clip(body.notes, 8000)) extra.notes = clip(body.notes, 8000);
   if (Object.keys(extra).length) await updateLead(env.DB, id, extra);
   return json({ ok: true, id });
+}
+
+/**
+ * Works out what merging repeat entries of one person would produce, without touching anything. `leads` are the rows picked.
+ * The oldest lead is kept (so the first contact, and where they first came from, stay as they were) and takes the details the
+ * others add: the newest phone, state, cabin and assignee, every message and note in date order, and a status (the newest
+ * lead's, unless that is only "new"). Drip emails are never started by a merge: the kept lead's drip state stays, unless
+ * someone unsubscribed, which always wins. Returns { error } or { target_id, delete_ids, fields, drip_note, lines }.
+ */
+export function mergePlan(leads, opts) {
+  const o = opts || {};
+  if (!Array.isArray(leads) || leads.length < 2) return { error: 'Pick at least two leads to merge.' };
+  const emails = new Set(leads.map((l) => String(l.email || '').trim().toLowerCase()));
+  const phones = new Set(leads.map((l) => String(l.phone || '').replace(/\D/g, '').slice(-10)));
+  const sameEmail = emails.size === 1 && !emails.has('');
+  const samePhone = phones.size === 1 && [...phones][0].length >= 7;
+  if (!sameEmail && !samePhone) return { error: 'These do not look like the same person: they have different emails and phone numbers. Only merge repeat entries of one person.' };
+
+  const sorted = leads.slice().sort((a, b) => a.created_at - b.created_at);
+  const target = sorted[0];
+  const newestFirst = sorted.slice().reverse();
+  const newest = (k) => { const hit = newestFirst.find((l) => String(l[k] || '').trim()); return hit ? String(hit[k]).trim() : ''; };
+  const oldest = (k) => { const hit = sorted.find((l) => String(l[k] || '').trim()); return hit ? String(hit[k]).trim() : ''; };
+  // Dated the way the admin page shows them (Eastern time), so a note says 12/29 when the lead list says 12/29.
+  const day = (l) => new Date(l.created_at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const many = sorted.length > 1;
+
+  const msgs = sorted.filter((l) => String(l.message || '').trim());
+  const message = msgs.length > 1 ? msgs.map((l) => day(l) + ': ' + String(l.message).trim()).join('\n\n') : msgs.length ? String(msgs[0].message).trim() : '';
+
+  const notes = [];
+  for (const l of sorted) { const t = String(l.notes || '').trim(); if (t) notes.push(many ? day(l) + ': ' + t : t); }
+  const came = (l) => [l.source, l.campaign].filter(Boolean).join(', ') || 'direct';
+  for (const l of sorted.slice(1)) notes.push('Merged with the lead of ' + day(l) + ' (came from: ' + came(l) + ').');
+
+  let status = newestFirst[0].status;
+  if (status === 'new') { const better = newestFirst.find((l) => l.status && l.status !== 'new'); if (better) status = better.status; }
+  if (o.status !== undefined) { if (!VALID_STATUS.includes(o.status)) return { error: 'That status is not one of the choices.' }; status = o.status; }
+
+  const unsub = sorted.find((l) => l.drip_status === 'unsubscribed');
+  let drip = {};
+  let dripNote = 'Drip emails stay as they are on the kept lead.';
+  if (unsub) { drip = { drip_status: 'unsubscribed', drip_next_at: null, unsubscribed_at: unsub.unsubscribed_at, unsub_token: target.unsub_token || unsub.unsub_token }; dripNote = 'This person unsubscribed from drip emails, so none will be sent.'; }
+  else if (!target.drip_status && sorted.some((l) => l.drip_status)) { drip = { drip_status: 'stopped', drip_next_at: null }; dripNote = 'Drip emails stay stopped: the merge never starts a new sequence.'; }
+  const dripAfter = drip.drip_status !== undefined ? drip.drip_status : target.drip_status;
+  if (dripAfter === 'active' && !['contacted', 'quoted'].includes(status)) { drip = Object.assign({}, drip, { drip_status: 'stopped', drip_next_at: null }); dripNote = 'Drip emails stop, because the status is no longer Contacted or Quoted.'; }
+  else if (dripAfter === 'stopped' || dripAfter === 'done') dripNote = dripAfter === 'done' ? 'The drip sequence already finished and does not restart.' : 'Drip emails stay stopped.';
+  else if (dripAfter === 'active') dripNote = 'The drip sequence on the kept lead carries on as it was.';
+  else if (!dripAfter) dripNote = 'No drip emails are started by this merge.';
+
+  return {
+    target_id: target.id,
+    delete_ids: sorted.slice(1).map((l) => l.id),
+    drip_note: dripNote,
+    lines: sorted.map((l) => ({ id: l.id, created_at: l.created_at, status: l.status, came_from: came(l), kept: l.id === target.id })),
+    fields: Object.assign(
+      {
+        first_name: oldest('first_name'),
+        last_name: oldest('last_name'),
+        email: oldest('email'),
+        phone: newest('phone'),
+        state: newest('state'),
+        cabin: newest('cabin'),
+        message: clip(message, 4000),
+        status,
+        assigned_to: newest('assigned_to'),
+        notes: clip(notes.join('\n'), 8000),
+      },
+      drip
+    ),
+  };
+}
+
+export async function handleMergeLeads(request, env) {
+  const admin = await requireAdmin(request, env);
+  if (!admin) return json({ error: 'unauthorized' }, 401);
+  await ensureSchema(env.DB);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'bad_request' }, 400);
+  }
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map((i) => clip(i, 60)).filter(Boolean))].slice(0, 8) : [];
+  const rows = [];
+  for (const i of ids) { const r = await getLead(env.DB, i); if (r) rows.push(r); }
+  if (rows.length !== ids.length) return json({ error: 'One of those leads could not be found. Reload the page and try again.' }, 404);
+  const plan = mergePlan(rows, { status: body.status || undefined });
+  if (plan.error) return json({ error: plan.error }, 400);
+  if (body.preview) return json({ ok: true, preview: true, fields: plan.fields, lines: plan.lines, drip_note: plan.drip_note, target_id: plan.target_id });
+  await mergeLeads(env.DB, plan.target_id, plan.fields, plan.delete_ids);
+  return json({ ok: true, target_id: plan.target_id, merged: plan.delete_ids.length });
 }
 
 export async function handleDeleteLead(request, env) {
