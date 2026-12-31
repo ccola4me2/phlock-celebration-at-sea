@@ -8,6 +8,31 @@
 <link rel="icon" type="image/png" href="/assets/img/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/admin.css">
+<style>
+.make-head{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:.9rem;}
+.make-actions{display:flex;gap:.5rem;flex-wrap:wrap;}
+.make-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:1rem;align-items:start;}
+.make-prod{border:1px solid var(--a-line);border-radius:10px;padding:.8rem 1rem;break-inside:avoid;}
+.make-prod h3{margin:0 0 .5rem;font-size:1rem;display:flex;justify-content:space-between;gap:.8rem;align-items:baseline;}
+.make-prod h3 span{font-size:1.5rem;font-weight:700;}
+.make-row{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap;padding:.3rem 0;border-top:1px solid var(--a-line);}
+.make-row:first-of-type{border-top:0;}
+.make-row .lbl{width:4.6rem;color:var(--a-soft);font-size:.85rem;}
+.make-chip{display:inline-flex;align-items:baseline;gap:.35rem;border:1px solid var(--a-line);border-radius:8px;padding:.2rem .55rem;font-size:.95rem;background:#fff;}
+.make-chip b{font-size:1.15rem;}
+.make-grand{grid-column:1 / -1;font-weight:700;font-size:1rem;}
+@media print{
+  body{background:#fff !important;}
+  .a-bar,.a-wrap > *:not(#makeCard){display:none !important;}
+  .a-wrap{padding:0 !important;max-width:none !important;}
+  #makeCard{border:0 !important;box-shadow:none !important;padding:0 !important;margin:0 !important;}
+  .make-actions{display:none !important;}
+  .make-list{grid-template-columns:1fr 1fr;gap:.6rem;}
+  .make-prod{border:1px solid #000;}
+  .make-chip{border:1px solid #000;}
+  .make-row .lbl{color:#000;}
+}
+</style>
 </head>
 <body>
 <div class="a-bar">
@@ -59,9 +84,20 @@
     <div style="margin-top:0.8rem;"><button class="a-btn" id="saveSettings" type="button">Save settings</button> <span class="a-msg" id="settingsMsg" hidden></span></div>
   </div>
 
-  <div class="a-grid a-grid-2" style="margin-bottom:1.3rem;">
-    <div class="a-card"><div class="a-hint">Paid, and still to collect</div><div id="liveTotal" style="font-size:1.8rem;font-weight:700;">$0.00</div><div class="a-hint" id="liveSub"></div></div>
-    <div class="a-card"><div class="a-hint">To make (paid and reserved)</div><div id="toMake" style="font-size:1rem;line-height:1.7;">Nothing yet</div><div class="a-hint" id="testSub"></div></div>
+  <div class="a-card" style="margin-bottom:1.3rem;"><div class="a-hint">Paid, and still to collect</div><div id="liveTotal" style="font-size:1.8rem;font-weight:700;">$0.00</div><div class="a-hint" id="liveSub"></div><div class="a-hint" id="testSub"></div></div>
+
+  <div class="a-card make-card" id="makeCard" style="margin-bottom:1.3rem;">
+    <div class="make-head">
+      <div>
+        <h2 style="margin:0;font-size:1.1rem;">What to make</h2>
+        <div class="a-hint" id="makeSub">Paid and reserved orders, every product and size together.</div>
+      </div>
+      <span class="make-actions">
+        <button class="a-btn" id="makePrint" type="button">Print</button>
+        <a class="a-btn a-btn-ghost" href="/api/admin/shop?format=make-csv" download>Download for the printer (CSV)</a>
+      </span>
+    </div>
+    <div id="toMake" class="make-list">Nothing yet</div>
   </div>
 
   <div class="a-card" style="margin-bottom:1.3rem;overflow-x:auto;">
@@ -146,11 +182,33 @@
     var t = d.totals || {};
     $('liveTotal').textContent = money(t.live_cents);
     $('liveSub').textContent = (t.live_orders || 0) + ' paid order' + (t.live_orders === 1 ? '' : 's') + ', ' + (t.reserved_orders || 0) + ' reserved (' + money(t.reserved_cents) + ' still to collect)';
-    $('toMake').innerHTML = (d.to_make || []).length ? d.to_make.map(function (x) { return '<b>' + x.qty + '</b> x ' + esc(x.name); }).join('<br>') : 'Nothing yet';
+    renderMake(d.make || []);
     $('testSub').textContent = t.test_orders ? t.test_orders + ' test order' + (t.test_orders === 1 ? '' : 's') + ' not counted' : '';
     renderItems();
     renderOrders();
   }
+
+  // Sizes are written "Men's XL" or "Women's S"; a size with no such prefix (or none at all) goes on its own line.
+  function renderMake(list) {
+    var all = 0;
+    var html = list.map(function (p) {
+      all += p.total;
+      var groups = [], byKey = {};
+      p.sizes.forEach(function (z) {
+        var m = /^(Men's|Women's)\s+(.+)$/.exec(z.size || '');
+        var key = m ? m[1] : (z.size ? 'Other' : '');
+        var label = m ? m[2] : (z.size || '');
+        if (!byKey[key]) { byKey[key] = { key: key, chips: [] }; groups.push(byKey[key]); }
+        byKey[key].chips.push('<span class="make-chip"><span>' + esc(label || 'Quantity') + '</span><b>' + z.qty + '</b></span>');
+      });
+      return '<div class="make-prod"><h3>' + esc(p.name) + '<span>' + p.total + '</span></h3>' +
+        (p.sizes.length === 1 && !p.sizes[0].size ? '' : groups.map(function (g) { return '<div class="make-row"><span class="lbl">' + esc(g.key) + '</span>' + g.chips.join('') + '</div>'; }).join('')) + '</div>';
+    }).join('');
+    $('toMake').innerHTML = list.length ? html + '<div class="make-grand">' + all + ' pieces in all</div>' : 'Nothing yet';
+    $('makePrint').disabled = !list.length;
+  }
+
+  $('makePrint').addEventListener('click', function () { window.print(); });
 
   function renderItems() {
     var rows = data.items || [];

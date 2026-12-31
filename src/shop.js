@@ -298,6 +298,37 @@ function itemsOf(row) {
   }
 }
 
+/**
+ * What has to be made, grouped by product with the sizes together: [{ id, name, total, sizes: [{ size, qty }] }].
+ * `orders` are the paid and reserved orders; `items` is the shop's item list (its order and its size lists set the order here).
+ * A product with no sizes (a koozie) has one entry with an empty size.
+ */
+export function makeList(orders, items) {
+  const known = new Map((items || []).map((it, i) => [it.id, { it, i }]));
+  const products = new Map();
+  for (const o of orders || []) {
+    for (const l of itemsOf(o)) {
+      const hit = known.get(l.id);
+      const name = hit ? hit.it.name : String(l.name || 'Item').replace(/\s*\([^)]*\)\s*$/, '') || 'Item';
+      const key = hit ? l.id : 'x:' + name;
+      let p = products.get(key);
+      if (!p) { p = { id: key, name, order: hit ? hit.i : 9999, opts: hit ? optionList(hit.it.options) : [], sizes: new Map(), total: 0 }; products.set(key, p); }
+      const size = String(l.size || '').trim();
+      const qty = Number(l.qty) || 0;
+      if (qty <= 0) continue;
+      p.sizes.set(size, (p.sizes.get(size) || 0) + qty);
+      p.total += qty;
+    }
+  }
+  return [...products.values()]
+    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
+    .map((p) => {
+      const at = (s) => { const i = p.opts.indexOf(s); return i < 0 ? 9999 : i; };
+      const sizes = [...p.sizes.entries()].sort((a, b) => at(a[0]) - at(b[0]) || a[0].localeCompare(b[0])).map(([size, qty]) => ({ size, qty }));
+      return { id: p.id, name: p.name, total: p.total, sizes };
+    });
+}
+
 function addressState(row) {
   try {
     return JSON.parse(row.ship_to || '{}').state || '';
@@ -453,6 +484,13 @@ export async function handleShopAdmin(request, env, url) {
     }
     const live = paid.filter((o) => o.mode !== 'test');
     const reserved = orders.filter((o) => o.status === 'reserved');
+    // A list for the printer or the shirt maker: one row per product and size, paid and reserved orders (not test or canceled).
+    if (url.searchParams.get('format') === 'make-csv') {
+      const csvCell = (v) => { const t = String(v == null ? '' : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+      const rows = ['product,size,quantity'];
+      for (const p of makeList(live.concat(reserved), items)) for (const s of p.sizes) rows.push([p.name, s.size || 'One size', s.qty].map(csvCell).join(','));
+      return new Response(rows.join('\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="what-to-make.csv"', 'Cache-Control': 'no-store' } });
+    }
     // What has to be made: every real order that is paid or reserved. Test orders and canceled ones are left out.
     const toMake = {};
     for (const o of live.concat(reserved)) for (const l of itemsOf(o)) toMake[l.name] = (toMake[l.name] || 0) + l.qty;
@@ -462,6 +500,7 @@ export async function handleShopAdmin(request, env, url) {
       settings: { open: settings.shop_open === '1', orderby: settings.shop_orderby || '', shipping: settings.shop_shipping || '', mode: shopMode(settings), paynote: settings.shop_paynote || '', book: { on: settings.shop_book_on === '1', title: settings.shop_book_title || '', author: settings.shop_book_author || '', blurb: settings.shop_book_blurb || '', badge: settings.shop_book_badge || '', image: settings.shop_book_image || '', url: settings.shop_book_url || '', fine: settings.shop_book_fine || '' }, tax_pickup: settings.shop_tax_pickup || '', tax_ship: settings.shop_tax_ship || '', tax_on_shipping: settings.shop_tax_on_shipping === '1' },
       totals: { live_orders: live.length, live_cents: live.reduce((n, o) => n + (o.paid_cents || 0), 0), charity_cents: live.reduce((n, o) => n + (o.charity_cents || 0), 0), test_orders: paid.length - live.length, reserved_orders: reserved.length, reserved_cents: reserved.reduce((n, o) => n + (o.total_cents || 0), 0) },
       to_make: Object.entries(toMake).map(([name, qty]) => ({ name, qty })),
+      make: makeList(live.concat(reserved), items),
       stripe: { configured: !!env.STRIPE_SECRET_KEY, webhook: !!env.STRIPE_WEBHOOK_SECRET, mode: env.STRIPE_SECRET_KEY ? stripeMode(env) : '' },
     });
   }
