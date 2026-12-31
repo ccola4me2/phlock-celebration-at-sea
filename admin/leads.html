@@ -27,6 +27,7 @@
 </div>
 
 <style>
+.mrg-bar[hidden]{display:none;}
 .mrg-bar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fbf6e6;border:1px solid #e3d3a0;border-radius:10px;padding:.55rem .9rem;margin:0 0 .8rem;}
 .mrg-panel{border:2px solid var(--a-gold);border-radius:12px;padding:1rem 1.1rem;margin:0 0 1rem;background:#fff;}
 .mrg-panel h3{margin:0 0 .2rem;font-size:1.05rem;}
@@ -274,7 +275,7 @@
       var dupN = l.email ? (emailCount[String(l.email).trim().toLowerCase()] || 0) : 0;
       tr.innerHTML =
         '<td><input type="checkbox" data-pick="' + l.id + '" data-who="' + esc(personKey(l)) + '" aria-label="Pick this lead to merge"' + (picked[l.id] ? ' checked' : '') + '></td>' +
-        '<td style="white-space:nowrap;">' + fmtDate(l.created_at) + '</td>' +
+        '<td style="white-space:nowrap;">' + esc(new Date(l.created_at).toLocaleDateString()) + '<br><span style="color:var(--a-soft);font-size:0.82rem;">' + esc(new Date(l.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) + '</span></td>' +
         '<td><strong>' + esc((l.first_name || '') + ' ' + (l.last_name || '')) + '</strong><br><span style="color:var(--a-soft);font-size:0.82rem;">' + contact + '</span>' + (dupN > 1 ? '<br><span class="dup-tag">' + dupN + ' entries with this email</span>' : '') + '</td>' +
         '<td>' + esc(l.cabin || '—') + '</td>' +
         '<td class="came-from">' + esc(origin(l)) + '</td>' +

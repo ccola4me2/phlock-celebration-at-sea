@@ -134,6 +134,7 @@ label.a-field span { display: block; font-size: 0.78rem; font-weight: 600; text-
   cursor: pointer;
 }
 .a-btn:hover { background: var(--a-gold-l); }
+.a-btn[hidden] { display: none; } /* .a-btn sets display, which would otherwise override the hidden attribute */
 .a-btn:disabled { opacity: 0.5; cursor: default; }
 .a-btn-ghost { background: transparent; border: 1px solid var(--a-line); color: var(--a-ink); }
 .a-btn-ghost:hover { border-color: var(--a-gold); background: #fff; }
@@ -194,9 +195,10 @@ label.a-field span { display: block; font-size: 0.78rem; font-weight: 600; text-
 /* Leads: keep long attribution strings (app IDs, URLs) from blowing out the row */
 .a-table td.came-from {
   font-size: 0.85rem;
-  max-width: 170px;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  min-width: 6.5rem;
+  max-width: 150px;
+  /* break-word (not "anywhere"): a long URL still wraps, but the column can no longer be squeezed to one letter wide */
+  overflow-wrap: break-word;
 }
 .a-section-title { font-size: 1.05rem; margin: 1.8rem 0 0.7rem; }
 
