@@ -21,12 +21,28 @@
 .make-chip{display:inline-flex;align-items:baseline;gap:.35rem;border:1px solid var(--a-line);border-radius:8px;padding:.2rem .55rem;font-size:.95rem;background:#fff;}
 .make-chip b{font-size:1.15rem;}
 .make-grand{grid-column:1 / -1;font-weight:700;font-size:1rem;}
+#handCard h2{margin:0;font-size:1.1rem;}
+.hand-top{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:.8rem;}
+.hand-actions{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;}
+.hand-sheet h3{margin:1.1rem 0 .4rem;font-size:1rem;}
+.hand-table{width:100%;border-collapse:collapse;}
+.hand-table th{text-align:left;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--a-soft);padding:.35rem .5rem;border-bottom:2px solid var(--a-line);}
+.hand-table td{padding:.6rem .5rem;border-bottom:1px solid var(--a-line);vertical-align:top;}
+.hand-box{display:inline-block;width:1.15rem;height:1.15rem;border:2px solid #1b2430;border-radius:3px;}
+.hand-items div{margin:0 0 .1rem;}
+.hand-sub{font-size:.8rem;color:var(--a-soft);}
+.hand-foot{margin-top:.6rem;font-weight:700;}
 @media print{
   body{background:#fff !important;}
-  .a-bar,.a-wrap > *:not(#makeCard){display:none !important;}
+  .a-bar{display:none !important;}
+  body:not(.print-hand) .a-wrap > *:not(#makeCard){display:none !important;}
+  body.print-hand .a-wrap > *:not(#handCard){display:none !important;}
   .a-wrap{padding:0 !important;max-width:none !important;}
-  #makeCard{border:0 !important;box-shadow:none !important;padding:0 !important;margin:0 !important;}
-  .make-actions{display:none !important;}
+  #makeCard,#handCard{border:0 !important;box-shadow:none !important;padding:0 !important;margin:0 !important;}
+  .make-actions,.hand-actions{display:none !important;}
+  .hand-table th,.hand-table td{border-color:#000 !important;}
+  .hand-table tr{break-inside:avoid;}
+  .hand-table{font-size:11pt;}
   .make-list{grid-template-columns:1fr 1fr;gap:.6rem;}
   .make-prod{border:1px solid #000;}
   .make-chip{border:1px solid #000;}
@@ -106,6 +122,20 @@
       </span>
     </div>
     <div id="toMake" class="make-list">Nothing yet</div>
+  </div>
+
+  <div class="a-card" id="handCard" style="margin-bottom:1.3rem;">
+    <div class="hand-top">
+      <div>
+        <h2>Hand-out sheet</h2>
+        <div class="a-hint">One line per guest for registration: what to give them and what they still owe. Tick-boxes are for a pen.</div>
+      </div>
+      <span class="hand-actions">
+        <label style="white-space:nowrap;font-size:.9rem;"><input type="checkbox" id="handDone"> Include orders already handed out</label>
+        <button class="a-btn" id="handPrint" type="button">Print the sheet</button>
+      </span>
+    </div>
+    <div class="hand-sheet" id="handSheet">Nothing yet</div>
   </div>
 
   <div class="a-card" style="margin-bottom:1.3rem;overflow-x:auto;">
@@ -193,6 +223,7 @@
     $('liveTotal').textContent = money(t.live_cents);
     $('liveSub').textContent = (t.live_orders || 0) + ' paid order' + (t.live_orders === 1 ? '' : 's') + ', ' + (t.reserved_orders || 0) + ' reserved (' + money(t.reserved_cents) + ' still to collect)';
     renderMake(d.make || []);
+    renderHand();
     $('testSub').textContent = t.test_orders ? t.test_orders + ' test order' + (t.test_orders === 1 ? '' : 's') + ' not counted' : '';
     renderItems();
     renderOrders();
@@ -219,6 +250,58 @@
   }
 
   $('makePrint').addEventListener('click', function () { window.print(); });
+
+  // ---- hand-out sheet: one line per reservation, pick up and ship kept apart. Worked out here from the orders the page already has. ----
+  function lastWord(n) { var w = String(n || '').trim().split(/\s+/); return (w[w.length - 1] || '').toLowerCase(); }
+  function handGroups(includeDone) {
+    var map = {}, out = [];
+    (data.orders || []).forEach(function (o) {
+      if (o.mode === 'test' || !(o.status === 'paid' || o.status === 'reserved')) return;
+      var ship = o.delivery === 'ship';
+      if (!includeDone && (ship ? o.shipped_at : o.handed_out_at)) return;
+      var k = (o.res_number || o.name) + '|' + (ship ? 'ship' : 'pickup');
+      var g = map[k];
+      if (!g) { g = map[k] = { res: o.res_number, name: o.name, ship: ship, qty: {}, due: 0, addr: o.address || [], note: [], done: true }; out.push(g); }
+      (o.lines || []).forEach(function (l) { g.qty[l.name] = (g.qty[l.name] || 0) + l.qty; });
+      if (o.status === 'reserved') g.due += o.total_cents || 0;
+      if (ship ? !o.shipped_at : !o.handed_out_at) g.done = false;
+      if (!g.addr.length && o.address && o.address.length) g.addr = o.address;
+    });
+    return out.sort(function (a, b) { return lastWord(a.name).localeCompare(lastWord(b.name)) || String(a.res).localeCompare(String(b.res)); });
+  }
+  function handRows(groups, ship) {
+    return groups.map(function (g) {
+      var names = Object.keys(g.qty).sort();
+      var items = '<div class="hand-items">' + names.map(function (n) { return '<div><b>' + g.qty[n] + '</b> x ' + esc(n) + '</div>'; }).join('') + '</div>';
+      var owes = g.due ? '<b>' + money(g.due) + '</b>' : 'Paid';
+      return '<tr><td style="width:2rem;"><span class="hand-box"></span></td><td><b>' + esc(g.name) + '</b>' + (g.done ? '<div class="hand-sub">already done</div>' : '') + '</td><td>' + esc(g.res) + '</td><td>' + items + '</td>' +
+        (ship ? '<td class="hand-sub" style="color:inherit;">' + g.addr.map(esc).join('<br>') + '</td>' : '') + '<td>' + owes + '</td></tr>';
+    }).join('');
+  }
+  function renderHand() {
+    var all = handGroups($('handDone').checked);
+    var pick = all.filter(function (g) { return !g.ship; }), ship = all.filter(function (g) { return g.ship; });
+    var html = '<div class="hand-sub" style="margin-bottom:.3rem;">Drifters shop hand-out sheet, printed ' + new Date().toLocaleDateString() + '</div>';
+    function pieces(gs) { return gs.reduce(function (n, g) { return n + Object.keys(g.qty).reduce(function (m, k) { return m + g.qty[k]; }, 0); }, 0); }
+    if (pick.length) {
+      html += '<h3>Pick up on the ship</h3><table class="hand-table"><thead><tr><th></th><th>Name</th><th>Res #</th><th>What they get</th><th>Owes</th></tr></thead><tbody>' + handRows(pick, false) + '</tbody></table>' +
+        '<div class="hand-foot">' + pick.length + ' guest' + (pick.length === 1 ? '' : 's') + ', ' + pieces(pick) + ' pieces, ' + money(pick.reduce(function (n, g) { return n + g.due; }, 0)) + ' to collect</div>';
+    }
+    if (ship.length) {
+      html += '<h3>To ship (not for the table)</h3><table class="hand-table"><thead><tr><th></th><th>Name</th><th>Res #</th><th>What they get</th><th>Ship to</th><th>Owes</th></tr></thead><tbody>' + handRows(ship, true) + '</tbody></table>' +
+        '<div class="hand-foot">' + ship.length + ' to ship, ' + pieces(ship) + ' pieces. Shipping and handling is quoted separately.</div>';
+    }
+    $('handSheet').innerHTML = all.length ? html : 'Nothing to hand out.';
+    $('handPrint').disabled = !all.length;
+  }
+  $('handDone').addEventListener('change', renderHand);
+  $('handPrint').addEventListener('click', function () {
+    document.body.classList.add('print-hand');
+    var undo = function () { document.body.classList.remove('print-hand'); window.removeEventListener('afterprint', undo); };
+    window.addEventListener('afterprint', undo);
+    window.print();
+    setTimeout(undo, 1000);
+  });
 
   function renderItems() {
     var rows = data.items || [];
