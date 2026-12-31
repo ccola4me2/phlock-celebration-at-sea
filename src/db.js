@@ -1190,6 +1190,30 @@ export async function markShopOrderPaid(db, id, f) {
   return !!(r.meta && r.meta.changes);
 }
 
+/**
+ * Combines unpaid pre-orders: the kept order takes the new lines, totals, delivery, note and address, and every other order is
+ * canceled with a note saying where it went. One batch, so it all happens or none of it does. Each statement only touches an
+ * order that is still reserved and unpaid, so an order paid a moment ago is left alone.
+ */
+export async function combineShopOrders(db, targetId, f, cancelIds) {
+  const stmts = [
+    db
+      .prepare(
+        `UPDATE shop_orders SET items = ?, items_cents = ?, shipping_cents = ?, tax_cents = ?, total_cents = ?, charity_cents = ?,
+           delivery = ?, note = ?, ship_to = ? WHERE id = ? AND status = 'reserved' AND paid_at IS NULL`
+      )
+      .bind(f.items, f.items_cents, f.shipping_cents, f.tax_cents, f.total_cents, f.charity_cents, f.delivery, f.note, f.ship_to || null, targetId),
+  ];
+  for (const id of cancelIds) {
+    stmts.push(
+      db
+        .prepare(`UPDATE shop_orders SET status = 'canceled', note = ? WHERE id = ? AND status = 'reserved' AND paid_at IS NULL`)
+        .bind('Combined into order ' + targetId.slice(0, 8) + '. Nothing was charged.', id)
+    );
+  }
+  return db.batch(stmts);
+}
+
 export async function listShopOrders(db, opts) {
   const o = opts || {};
   const where = [];

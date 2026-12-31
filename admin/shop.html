@@ -32,6 +32,14 @@
   .make-chip{border:1px solid #000;}
   .make-row .lbl{color:#000;}
 }
+.cmb-bar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fbf6e6;border:1px solid #e3d3a0;border-radius:10px;padding:.55rem .9rem;margin:.2rem 0 .8rem;}
+.cmb-panel{border:2px solid var(--a-gold);border-radius:12px;padding:1rem 1.1rem;margin:.2rem 0 1rem;background:#fff;}
+.cmb-panel h3{margin:0 0 .2rem;font-size:1.05rem;}
+.cmb-line{display:grid;grid-template-columns:4.2rem 1fr auto;gap:.6rem;align-items:center;padding:.4rem 0;border-top:1px solid var(--a-line);}
+.cmb-line input{width:4rem;}
+.cmb-flag{font-size:.78rem;color:#8a6d1f;font-weight:600;}
+.cmb-tot{margin-top:.7rem;font-weight:700;}
+.cmb-opts{display:flex;gap:1.2rem;flex-wrap:wrap;margin:.8rem 0 .2rem;}
 </style>
 </head>
 <body>
@@ -115,7 +123,9 @@
       <a class="a-btn a-btn-ghost" href="/api/admin/shop?format=csv" download>Download CSV</a>
     </div>
     <p class="a-hint">Pick-up orders: tick "Handed out" at registration. Shipped orders: tick "Shipped" and add the tracking number; the guest gets an email once the order is both shipped and has a tracking number.</p>
-    <table class="a-table"><thead><tr><th>Date</th><th>Res #</th><th>Name</th><th>Order</th><th>Delivery</th><th class="num">Total</th><th>Status</th><th>Hand over</th></tr></thead><tbody id="tbOrders"></tbody></table>
+    <div class="cmb-bar" id="cmbBar" hidden><span id="cmbMsg"></span><button class="a-btn" id="cmbOpen" type="button">Combine these orders</button></div>
+    <div class="cmb-panel" id="cmbPanel" hidden></div>
+    <table class="a-table"><thead><tr><th title="Tick two or more unpaid pre-orders from one reservation to combine them"></th><th>Date</th><th>Res #</th><th>Name</th><th>Order</th><th>Delivery</th><th class="num">Total</th><th>Status</th><th>Hand over</th></tr></thead><tbody id="tbOrders"></tbody></table>
     <p class="a-hint" id="emptyOrders" hidden style="padding:1rem;">No orders yet.</p>
   </div>
 </div>
@@ -244,7 +254,9 @@
         else act += '<label style="white-space:nowrap;"><input type="checkbox" data-hand="' + o.id + '"' + (o.handed_out_at ? ' checked' : '') + '> Handed out</label>';
         if (pre) act += '<br><button class="a-btn a-btn-ghost" data-cancelorder="' + o.id + '" style="padding:0.3em 0.7em;margin-top:0.3rem;">Cancel</button>';
       }
-      return '<tr><td style="white-space:nowrap;">' + new Date(o.created_at).toLocaleDateString() + '</td><td>' + esc(o.res_number) + '</td><td>' + esc(o.name) + (o.note ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + esc(o.note) + '</span>' : '') + '</td><td>' + lines + '</td><td>' + deliver + '</td><td class="num">' + money(o.paid_cents != null ? o.paid_cents : o.total_cents) + (o.tax_cents ? '<br><span style="font-size:0.78rem;color:var(--a-soft);">incl. ' + money(o.tax_cents) + ' tax</span>' : '') + '</td><td>' + status + '</td><td>' + act + '</td></tr>';
+      var canCombine = pre && o.status === 'reserved' && !o.paid_at;
+      var pick = canCombine ? '<input type="checkbox" data-combine="' + o.id + '" data-res="' + esc(o.res_number) + '" aria-label="Pick this order to combine"' + (picked[o.id] ? ' checked' : '') + '>' : '';
+      return '<tr><td>' + pick + '</td><td style="white-space:nowrap;">' + new Date(o.created_at).toLocaleDateString() + '</td><td>' + esc(o.res_number) + '</td><td>' + esc(o.name) + (o.note ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + esc(o.note) + '</span>' : '') + '</td><td>' + lines + '</td><td>' + deliver + '</td><td class="num">' + money(o.paid_cents != null ? o.paid_cents : o.total_cents) + (o.tax_cents ? '<br><span style="font-size:0.78rem;color:var(--a-soft);">incl. ' + money(o.tax_cents) + ' tax</span>' : '') + '</td><td>' + status + '</td><td>' + act + '</td></tr>';
     }).join('');
     document.querySelectorAll('[data-shipamt]').forEach(function (i) { i.onchange = async function () { var r = await post('/api/admin/shop/order', { id: i.getAttribute('data-shipamt'), shipping: i.value }); if (!r.ok) alert(r.d.error || 'Could not save the shipping.'); load(); }; });
     document.querySelectorAll('[data-paid]').forEach(function (c) { c.onchange = async function () { await post('/api/admin/shop/order', { id: c.getAttribute('data-paid'), paid: c.checked }); load(); }; });
@@ -261,7 +273,59 @@
         load();
       };
     });
+    document.querySelectorAll('[data-combine]').forEach(function (c) {
+      c.onchange = function () { if (c.checked) picked[c.getAttribute('data-combine')] = c.getAttribute('data-res'); else delete picked[c.getAttribute('data-combine')]; closeCombine(); updateCombineBar(); };
+    });
+    updateCombineBar();
   }
+
+  // ---- combining orders ----
+  var picked = {};   // order id -> reservation number
+  var cmbQty = {};   // "itemId|size" -> quantity chosen on the panel
+  var cmbDelivery = 'pickup';
+
+  function pickedIds() { return Object.keys(picked); }
+  function updateCombineBar() {
+    var ids = pickedIds();
+    var res = {};
+    ids.forEach(function (i) { res[picked[i]] = 1; });
+    var bar = $('cmbBar');
+    bar.hidden = ids.length === 0;
+    var one = Object.keys(res).length === 1;
+    $('cmbMsg').textContent = ids.length === 1 ? 'Tick one more order from the same reservation to combine them.' : !one ? 'These orders are from different reservations. Tick only orders with the same reservation number.' : ids.length + ' orders picked from reservation ' + Object.keys(res)[0] + '.';
+    $('cmbOpen').hidden = !(ids.length >= 2 && one);
+  }
+  function closeCombine() { $('cmbPanel').hidden = true; $('cmbPanel').innerHTML = ''; }
+
+  async function previewCombine() {
+    var r = await post('/api/admin/shop/combine', { ids: pickedIds(), qtys: cmbQty, delivery: cmbDelivery, preview: true });
+    var box = $('cmbPanel');
+    if (!r.ok) { box.hidden = false; box.innerHTML = '<h3>Combine orders</h3><p class="a-msg err">' + esc(r.d.error || 'Could not work that out.') + '</p><button class="a-btn a-btn-ghost" id="cmbCancel" type="button">Close</button>'; $('cmbCancel').onclick = closeCombine; return; }
+    var d = r.d, f = d.fields;
+    var anyRepeat = d.lines.some(function (l) { return l.repeat; });
+    box.hidden = false;
+    box.innerHTML = '<h3>Combine ' + pickedIds().length + ' orders into one</h3>' +
+      '<div class="a-hint">The oldest order is kept. The others are canceled and stay in the list for the record. Nobody is emailed.</div>' +
+      (anyRepeat ? '<p class="a-hint" style="color:#8a6d1f;">An item that is in more than one order is added together. If the guest ordered it twice by mistake, lower it to the number they really want.</p>' : '') +
+      d.lines.map(function (l, i) {
+        return '<div class="cmb-line"><input class="a-input" type="number" min="0" max="' + l.have + '" step="1" data-cq="' + esc(l.key) + '" value="' + l.qty + '" aria-label="Quantity of ' + esc(l.name) + '"><span>' + esc(l.name) + (l.repeat ? ' <span class="cmb-flag">in more than one order</span>' : '') + '</span><span>' + money(l.qty * l.price_cents) + '</span></div>';
+      }).join('') +
+      '<div class="cmb-opts"><label><input type="radio" name="cmbDel" value="pickup"' + (f.delivery === 'pickup' ? ' checked' : '') + '> Pick up on the ship</label><label><input type="radio" name="cmbDel" value="ship"' + (f.delivery === 'ship' ? ' checked' : '') + '> Ship to the address on file</label></div>' +
+      '<div class="a-hint">The address stays on the order either way, in case it has to be shipped later.' + (f.delivery === 'ship' ? ' Shipping and handling is added afterwards, the same as any shipped pre-order.' : '') + '</div>' +
+      '<div class="cmb-tot">Items ' + money(f.items_cents) + ' · Sales tax ' + money(f.tax_cents) + ' · Total ' + money(f.total_cents) + (f.delivery === 'ship' ? ' plus shipping' : '') + '</div>' +
+      '<div style="margin-top:.8rem;display:flex;gap:.5rem;flex-wrap:wrap;"><button class="a-btn" id="cmbGo" type="button">Combine these orders</button><button class="a-btn a-btn-ghost" id="cmbCancel" type="button">Not now</button></div>' +
+      '<div class="a-msg err" id="cmbErr" hidden></div>';
+    box.querySelectorAll('[data-cq]').forEach(function (i) { i.onchange = function () { cmbQty[i.getAttribute('data-cq')] = Math.max(0, parseInt(i.value, 10) || 0); previewCombine(); }; });
+    box.querySelectorAll('[name=cmbDel]').forEach(function (i) { i.onchange = function () { cmbDelivery = i.value; previewCombine(); }; });
+    $('cmbCancel').onclick = closeCombine;
+    $('cmbGo').onclick = async function () {
+      $('cmbGo').disabled = true;
+      var g = await post('/api/admin/shop/combine', { ids: pickedIds(), qtys: cmbQty, delivery: cmbDelivery });
+      if (!g.ok) { $('cmbErr').hidden = false; $('cmbErr').textContent = g.d.error || 'Could not combine them.'; $('cmbGo').disabled = false; return; }
+      picked = {}; cmbQty = {}; closeCombine(); load();
+    };
+  }
+  $('cmbOpen').onclick = function () { cmbQty = {}; cmbDelivery = ''; previewCombine(); };
 
   $('saveSettings').onclick = async function () {
     var r = await post('/api/admin/shop/settings', { open: $('sOpen').checked, orderby: $('sOrderby').value, shipping: $('sShipping').value, mode: $('sMode').value, paynote: $('sPaynote').value, book: { on: $('bOn').checked, title: $('bTitle').value, author: $('bAuthor').value, badge: $('bBadge').value, blurb: $('bBlurb').value, url: $('bUrl').value, image: $('bImage').value, fine: $('bFine').value }, tax_pickup: $('sTaxPickup').value, tax_ship: $('sTaxShip').value, tax_on_shipping: $('sTaxOnShipping').checked });

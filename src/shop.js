@@ -27,6 +27,7 @@ import {
   listShopOrders,
   updateShopOrderFulfilment,
   updateShopOrderStatus,
+  combineShopOrders,
 } from './db.js';
 
 const SITE = 'https://parrotheadscruise.com';
@@ -299,6 +300,74 @@ function itemsOf(row) {
 }
 
 /**
+ * Works out what combining several unpaid pre-orders from one reservation would produce, without touching anything.
+ * `orders` are the rows picked; `opts.qtys` is { "itemId|size": qty } to lower a line (a repeat that was really a duplicate);
+ * `opts.delivery` is 'pickup' or 'ship'. Quantities can only be lowered, never raised, and the prices stay as they were
+ * when each order was placed. Returns { error } or { target_id, cancel_ids, lines, fields } where `fields` is the new
+ * state of the kept order (the oldest). The address is always kept, even when the order is picked up on the ship.
+ */
+export function combinePlan(orders, opts, settings) {
+  const o = opts || {};
+  if (!Array.isArray(orders) || orders.length < 2) return { error: 'Pick at least two orders to combine.' };
+  const res = String(orders[0].res_number || '').trim();
+  if (!res || orders.some((x) => String(x.res_number || '').trim() !== res)) return { error: 'Only orders with the same reservation number can be combined.' };
+  if (orders.some((x) => x.mode !== 'preorder' || x.status !== 'reserved' || x.paid_at || x.payment_intent)) return { error: 'Only unpaid pre-orders can be combined. Leave out any order that is paid or canceled.' };
+  const sorted = orders.slice().sort((a, b) => a.created_at - b.created_at);
+  const target = sorted[0];
+
+  const merged = new Map();
+  for (const x of sorted) {
+    for (const l of itemsOf(x)) {
+      const key = l.id + '|' + (l.size || '');
+      const q = Number(l.qty) || 0;
+      const m = merged.get(key);
+      if (m) { m.have += q; m.orders.add(x.id); }
+      else merged.set(key, { key, id: l.id, name: l.name, size: l.size || '', price_cents: l.price_cents, charity_cents: l.charity_cents || 0, have: q, orders: new Set([x.id]) });
+    }
+  }
+  const lines = [];
+  for (const m of merged.values()) {
+    const want = o.qtys && o.qtys[m.key] !== undefined ? Math.floor(Number(o.qtys[m.key])) : m.have;
+    if (!(want >= 0 && want <= m.have)) return { error: 'A quantity can be lowered but not raised.' };
+    lines.push({ key: m.key, id: m.id, name: m.name, size: m.size, price_cents: m.price_cents, charity_cents: m.charity_cents, have: m.have, repeat: m.orders.size > 1, qty: want });
+  }
+  const kept = lines.filter((l) => l.qty > 0);
+  if (!kept.length) return { error: 'The combined order would be empty.' };
+
+  const delivery = o.delivery === 'ship' || o.delivery === 'pickup' ? o.delivery : target.delivery;
+  const withAddress = sorted.find((x) => x.ship_to);
+  const shipTo = target.ship_to || (withAddress ? withAddress.ship_to : null);
+  if (delivery === 'ship' && !shipTo) return { error: 'None of these orders has an address, so the combined order cannot be shipped.' };
+  const itemsCents = kept.reduce((n, l) => n + l.qty * l.price_cents, 0);
+  const charity = kept.reduce((n, l) => n + l.qty * l.charity_cents, 0);
+  const state = addressState({ ship_to: shipTo });
+  // Shipping and handling is quoted by hand afterwards (as for any shipped pre-order), so it starts at zero here.
+  const tax = salesTaxCents(settings, delivery, state, itemsCents, 0);
+
+  const day = (x) => new Date(x.created_at).toISOString().slice(0, 10);
+  const notes = [];
+  for (const x of sorted) { const t = String(x.note || '').trim(); if (t && !notes.includes(t)) notes.push(t); }
+  notes.push('Combined from the orders of ' + sorted.map(day).join(', ') + '.');
+  if (delivery === 'pickup' && shipTo) notes.push('Address on file in case we need to ship: ' + addressLines({ ship_to: shipTo }).join(', ') + '.');
+  return {
+    target_id: target.id,
+    cancel_ids: sorted.slice(1).map((x) => x.id),
+    lines: lines.map(({ key, name, size, price_cents, qty, have, repeat }) => ({ key, name, size, price_cents, qty, have, repeat })),
+    fields: {
+      items: JSON.stringify(kept.map((l) => ({ id: l.id, name: l.name, size: l.size, price_cents: l.price_cents, qty: l.qty, charity_cents: l.charity_cents }))),
+      items_cents: itemsCents,
+      shipping_cents: 0,
+      tax_cents: tax,
+      total_cents: itemsCents + tax,
+      charity_cents: charity,
+      delivery,
+      note: clip(notes.join(' '), 1000),
+      ship_to: shipTo,
+    },
+  };
+}
+
+/**
  * What has to be made, grouped by product with the sizes together: [{ id, name, total, sizes: [{ size, qty }] }].
  * `orders` are the paid and reserved orders; `items` is the shop's item list (its order and its size lists set the order here).
  * A product with no sizes (a koozie) has one entry with an empty size.
@@ -559,6 +628,20 @@ export async function handleShopAdmin(request, env, url) {
     }
     if (body.tax_on_shipping !== undefined) await setLoungeSetting(env.DB, 'shop_tax_on_shipping', body.tax_on_shipping ? '1' : '0');
     return json({ ok: true });
+  }
+  // Combine several unpaid pre-orders from one reservation into the oldest one; the rest are canceled (kept for the record).
+  // With preview: true nothing is saved, the page just gets the combined lines and totals to show before the team confirms.
+  if (path === '/api/admin/shop/combine') {
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map((i) => clip(i, 60)).filter(Boolean))].slice(0, 12) : [];
+    const rows = [];
+    for (const i of ids) { const r = await getShopOrder(env.DB, i); if (r) rows.push(r); }
+    if (rows.length !== ids.length) return json({ error: 'One of those orders could not be found. Reload the page and try again.' }, 404);
+    const st = await getLoungeSettings(env.DB);
+    const plan = combinePlan(rows, { qtys: body.qtys && typeof body.qtys === 'object' ? body.qtys : null, delivery: body.delivery }, st);
+    if (plan.error) return json({ error: plan.error }, 400);
+    if (body.preview) return json({ ok: true, preview: true, lines: plan.lines, fields: Object.assign({}, plan.fields, { items: undefined }), target_id: plan.target_id, cancel_ids: plan.cancel_ids });
+    await combineShopOrders(env.DB, plan.target_id, plan.fields, plan.cancel_ids);
+    return json({ ok: true, target_id: plan.target_id, canceled: plan.cancel_ids.length });
   }
   if (path === '/api/admin/shop/order') {
     const id = clip(body.id, 60);
