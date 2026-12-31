@@ -1330,13 +1330,13 @@ function shopPage(whoName, pass, c) {
   ].join('');
   const bookUrl = /^https:\/\/[^\s"<>]+$/.test(String(c.settings.shop_book_url || '')) ? c.settings.shop_book_url : '';
   const book = c.settings.shop_book_on === '1' && bookUrl && c.settings.shop_book_title ? `<div class="shop-book">
-    ${c.settings.shop_book_image ? `<div class="cv"><a href="${esc(bookUrl)}" target="_blank" rel="noopener sponsored"><img src="${esc(pic(c.settings.shop_book_image))}" alt="Cover of ${esc(c.settings.shop_book_title)}"></a></div>` : ''}
+    ${c.settings.shop_book_image ? `<div class="cv"><a href="${esc(bookUrl)}" target="_blank" rel="noopener nofollow"><img src="${esc(pic(c.settings.shop_book_image))}" alt="Cover of ${esc(c.settings.shop_book_title)}"></a></div>` : ''}
     <div>
       ${c.settings.shop_book_badge ? `<span class="badge">${esc(c.settings.shop_book_badge)}</span>` : ''}
       <h2>${esc(c.settings.shop_book_title)}</h2>
       ${c.settings.shop_book_author ? `<p class="au">By ${esc(c.settings.shop_book_author)}</p>` : ''}
       ${c.settings.shop_book_blurb ? `<p class="bl">${esc(c.settings.shop_book_blurb)}</p>` : ''}
-      <a class="btn btn-gold" href="${esc(bookUrl)}" target="_blank" rel="noopener sponsored">Get it on Amazon</a>
+      <a class="btn btn-gold" href="${esc(bookUrl)}" target="_blank" rel="noopener nofollow">Get it on Amazon</a>
       <p class="sm">Opens Amazon in a new tab. Not part of your Dive Bar order.${c.settings.shop_book_fine ? ' ' + esc(c.settings.shop_book_fine) : ''}</p>
     </div>
   </div>` : '';
