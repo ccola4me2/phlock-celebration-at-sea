@@ -24,6 +24,7 @@ import {
   setShopOrderSession,
   getShopOrder,
   markShopOrderPaid,
+  markShopOrderInvoiced,
   listShopOrders,
   updateShopOrderFulfilment,
   updateShopOrderStatus,
@@ -256,7 +257,7 @@ export async function shopCheckout(env, cabin, body, pass) {
     client_reference_id: id,
     customer_email: email || undefined,
     metadata: { kind: 'shop', order_id: id, res: String(cabin.res_number || '') },
-    payment_intent_data: { description: 'Drifters Shop order', metadata: { kind: 'shop', order_id: id } },
+    payment_intent_data: { description: 'Drifters Shop order', metadata: { kind: 'shop', order_id: id }, receipt_email: email || undefined },
   };
   try {
     const session = await createCheckoutSession(env, params, 'shop-' + id);
@@ -285,10 +286,153 @@ export async function shopOrderPaid(env, session, meta) {
     session_id: session.id,
     payment_intent: paymentIntentId(session),
   });
-  if (!first) return; // Stripe resent the notice: the emails already went out
+  if (!first) {
+    // Stripe resent the same notice (nothing to do), or a second payment arrived for an order that was already paid or was
+    // canceled. That is real money with no order to hold it, so tell the team to look at it in Stripe.
+    const pi = paymentIntentId(session);
+    if ((o.status === 'paid' || o.status === 'canceled') && pi && o.payment_intent !== pi) await paymentProblemAlert(env, o, session, pi);
+    return;
+  }
   const row = await getShopOrder(env.DB, o.id);
   await orderConfirmation(env, row);
   await orderAlert(env, row);
+}
+
+// ---- invoices for pre-orders ----
+// A pre-order collected no money. An invoice is an email with a private pay link, /drifters/pay/<order id>. The order id is a
+// random UUID, so the link is the guest's own and needs no sign-in. Opening it builds a Stripe Checkout page for exactly the
+// order as saved (lines, shipping, tax), and paying marks that order paid through the same webhook as any other shop order.
+
+export const payUrl = (row) => `${SITE}/drifters/pay/${row.id}`;
+
+/** Why an unpaid pre-order cannot be invoiced or paid yet, or '' when it is ready. */
+export function invoiceProblem(row, needEmail) {
+  if (!row || row.status !== 'reserved' || row.paid_at) return 'Not an unpaid reservation';
+  if (needEmail && !row.email) return 'No email address on the order';
+  const lines = itemsOf(row);
+  if (!lines.length) return 'The order has no items';
+  const sum = lines.reduce((n, l) => n + l.qty * l.price_cents, 0) + (row.shipping_cents || 0) + (row.tax_cents || 0);
+  if (sum !== row.total_cents) return 'The lines do not add up to the total. Open the order and check it';
+  if (row.delivery === 'ship' && !row.shipping_cents) return 'Shipping is not priced yet. Enter it on the order first';
+  return '';
+}
+
+export function invoiceMessage(row, settings) {
+  const first = String(row.name || '').trim().split(/\s+/)[0];
+  const ship = row.delivery === 'ship';
+  const orderby = clip((settings && settings.shop_orderby) || '', 80);
+  const reserved = new Date(row.created_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric' });
+  const rows = itemsOf(row).map((l) => [`${l.qty} x ${l.name}`, money(l.qty * l.price_cents)]);
+  if (ship) rows.push(['Shipping and handling', money(row.shipping_cents)]);
+  if (row.tax_cents) rows.push(['Sales tax', money(row.tax_cents)]);
+  const how = ship ? `We will ship it to:\n${addressLines(row).join('\n')}` : 'Pick it up on the ship at registration. There is nothing more to pay.';
+  const by = orderby ? `Because these are handmade, please pay by ${orderby}.` : 'Because these are handmade, please pay as soon as you can.';
+  const link = payUrl(row);
+  const total = money(row.total_cents);
+  const cell = 'padding:7px 0;border-bottom:1px solid #e3d9b8;font-size:15px;';
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
+  <p style="margin:0 0 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a6d1f;">The Drifters Shop &middot; Invoice</p>
+  <h2 style="margin:0 0 10px;color:#081627;">${first ? esc(first) + ', your' : 'Your'} Drifters Shop order is ready to pay</h2>
+  <p style="margin:0 0 12px;font-size:15px;">Thank you for pre-ordering. You reserved this on ${esc(reserved)}, and nothing has been charged yet. ${esc(by)}</p>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 6px;border-top:1px solid #e3d9b8;">
+    ${rows.map((r) => `<tr><td style="${cell}">${esc(r[0])}</td><td align="right" style="${cell}">${esc(r[1])}</td></tr>`).join('')}
+    <tr><td style="padding:9px 0;font-size:16px;font-weight:bold;">Total due</td><td align="right" style="padding:9px 0;font-size:16px;font-weight:bold;">${esc(total)}</td></tr>
+  </table>
+  <p style="margin:16px 0;"><a href="${esc(link)}" style="background:#c9a545;color:#081627;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block;">Pay ${esc(total)} now</a></p>
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">You pay by card on a secure page run by Stripe. We never see your card number, and Stripe emails you a receipt.</p>
+  <p style="margin:0 0 12px;font-size:15px;">${esc(how).replace(/\n/g, '<br>')}</p>
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. All proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.</p>
+  <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
+</div>`;
+  const text = `${first ? first + ', your' : 'Your'} Drifters Shop order is ready to pay\n\nThank you for pre-ordering. You reserved this on ${reserved}, and nothing has been charged yet. ${by}\n\n${rows.map((r) => r[0] + '  ' + r[1]).join('\n')}\nTotal due  ${total}\n\nPay ${total} now: ${link}\n\nYou pay by card on a secure page run by Stripe. We never see your card number, and Stripe emails you a receipt.\n\n${how}\n\nHandmade by Ron & Lori Judd. All proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.\n\nFins up!\nLori, Dawn and Brent`;
+  return { subject: `Your Drifters Shop invoice: ${total} due`, html, text };
+}
+
+/**
+ * The guest opened their pay link. Returns { state: 'go', url } to send them to Stripe, or a state the page explains:
+ * paid, closed (canceled), soon (pay mode is not on yet), review (something about the order needs a person), missing.
+ */
+export async function shopPayLink(env, id) {
+  await ensureSchema(env.DB);
+  const o = id && /^[0-9a-f-]{36}$/i.test(id) ? await getShopOrder(env.DB, id) : null;
+  if (!o) return { state: 'missing' };
+  if (o.status === 'paid') return { state: 'paid' };
+  if (o.status !== 'reserved') return { state: 'closed' };
+  const settings = await getLoungeSettings(env.DB);
+  if (!env.STRIPE_SECRET_KEY || shopMode(settings) !== 'pay') return { state: 'soon' };
+  if (invoiceProblem(o, false)) return { state: 'review' };
+  const lines = itemsOf(o).map((l) => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.price_cents, product_data: { name: l.name } } }));
+  if (o.shipping_cents) lines.push({ quantity: 1, price_data: { currency: 'usd', unit_amount: o.shipping_cents, product_data: { name: 'Shipping and handling' } } });
+  if (o.tax_cents) lines.push({ quantity: 1, price_data: { currency: 'usd', unit_amount: o.tax_cents, product_data: { name: 'Sales tax' } } });
+  const email = list(String(o.email || '').replace(/[;\s]+/g, ',')).find((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) || '';
+  const params = {
+    mode: 'payment',
+    line_items: lines,
+    success_url: `${SITE}/drifters/pay/${o.id}?paid=1`,
+    cancel_url: `${SITE}/drifters/pay/${o.id}?canceled=1`,
+    client_reference_id: o.id,
+    customer_email: email || undefined,
+    metadata: { kind: 'shop', order_id: o.id, res: String(o.res_number || '') },
+    payment_intent_data: { description: 'Drifters Shop order', metadata: { kind: 'shop', order_id: o.id }, receipt_email: email || undefined },
+  };
+  try {
+    const session = await createCheckoutSession(env, params);
+    await setShopOrderSession(env.DB, o.id, session.id);
+    return { state: 'go', url: session.url };
+  } catch (e) {
+    console.error('shop pay link failed', String((e && e.message) || e));
+    return { state: 'error' };
+  }
+}
+
+/** Every unpaid pre-order with whether it can be invoiced now, for the Admin invoices card. */
+export async function invoiceRows(env, settings) {
+  const orders = (await listShopOrders(env.DB, { paidOnly: false })).filter((o) => o.mode === 'preorder' && o.status === 'reserved' && !o.paid_at);
+  const perRes = {};
+  for (const o of orders) perRes[o.res_number] = (perRes[o.res_number] || 0) + 1;
+  return Promise.all(orders.map(async (o) => {
+    return {
+      id: o.id,
+      created_at: o.created_at,
+      res_number: o.res_number,
+      name: o.name,
+      email: o.email,
+      delivery: o.delivery,
+      total_cents: o.total_cents,
+      invoiced_at: o.invoiced_at || null,
+      problem: invoiceProblem(o, true),
+      others: perRes[o.res_number] > 1,
+    };
+  }));
+}
+
+/** Sends the invoice email for each picked order that is ready. Nothing is sent for one that has a problem. */
+export async function sendInvoices(env, ids, settings) {
+  const orders = (await listShopOrders(env.DB, { paidOnly: false })).filter((o) => ids.includes(o.id));
+  const sent = [];
+  const skipped = [];
+  for (const o of orders) {
+    const problem = o.mode !== 'preorder' ? 'Not a pre-order' : invoiceProblem(o, true);
+    if (problem) { skipped.push({ id: o.id, name: o.name, reason: problem }); continue; }
+    const m = invoiceMessage(o, settings);
+    const ok = await sendMail(env, { to: [o.email], subject: m.subject, html: m.html, text: m.text, replyTo: list(env.DRIP_REPLY_TO || env.LEAD_NOTIFY_EMAILS) });
+    if (!ok) { skipped.push({ id: o.id, name: o.name, reason: 'The email could not be sent' }); continue; }
+    await markShopOrderInvoiced(env.DB, o.id, Date.now());
+    sent.push({ id: o.id, name: o.name });
+  }
+  return { sent, skipped };
+}
+
+async function paymentProblemAlert(env, row, session, pi) {
+  const to = list(env.LEAD_NOTIFY_EMAILS || env.ADMIN_EMAILS);
+  const amount = money(Number(session.amount_total) || 0);
+  const why = row.status === 'canceled' ? 'the order had been canceled' : 'the order was already paid';
+  const subject = `Shop payment needs a look: Res ${row.res_number || 'not on file'}, ${row.name || '(no name)'}, ${amount}`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
+  <h2 style="margin:0 0 8px;color:#a02a1c;">A shop payment arrived that has no order to hold it</h2>
+  <p style="margin:0 0 10px;font-size:15px;">${esc(amount)} was paid for ${esc(row.name || '')} (reservation ${esc(row.res_number || 'not on file')}), but ${esc(why)}. It is in Stripe as ${esc(pi)}. Look at it in Stripe and refund it if it should not stand.</p>
+  <p style="margin:16px 0;"><a href="${SITE}/admin/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the orders</a></p></div>`;
+  return sendMail(env, { to, subject, html, text: `${subject}\n\n${amount} was paid, but ${why}. Stripe: ${pi}. Refund it in Stripe if it should not stand.\n\n${SITE}/admin/shop` });
 }
 
 function itemsOf(row) {
@@ -486,7 +630,7 @@ async function orderAlert(env, row) {
   <p style="margin:0 0 6px;"><b>${ship ? 'Ship it' : 'Pick up on the ship at registration'}</b>${ship ? ' (shipping ' + money(row.shipping_cents) + ')' : ''}</p>
   ${ship && addressLines(row).length ? `<p style="margin:0 0 10px;">${addressLines(row).map(esc).join('<br>')}</p>` : ''}
   ${row.note ? `<p style="margin:0 0 10px;"><b>Note:</b> ${esc(row.note)}</p>` : ''}
-  ${reserved ? `<p style="margin:0 0 10px;"><b>Reserved, not paid:</b> ${esc(money(row.total_cents))} to collect${ship && !row.shipping_cents ? ', plus shipping to quote' : ''}.</p>` : `<p style="margin:0 0 10px;"><b>Paid:</b> ${esc(money(row.paid_cents != null ? row.paid_cents : row.total_cents))}. Committed to Cruising for Change: ${esc(money(row.charity_cents))}.</p>`}
+  ${reserved ? `<p style="margin:0 0 10px;"><b>Reserved, not paid:</b> ${esc(money(row.total_cents))} to collect${ship && !row.shipping_cents ? ', plus shipping to quote' : ''}.</p>` : `<p style="margin:0 0 10px;"><b>Paid:</b> ${esc(money(row.paid_cents != null ? row.paid_cents : row.total_cents))}.</p>`}
   <p style="margin:16px 0;"><a href="${SITE}/admin/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the orders</a></p>
 </div>`;
   const text = `${subject}${reserved ? ' (reserved, not paid)' : ''}\n\n${items.join('\n')}\n${ship ? 'Ship it (shipping ' + money(row.shipping_cents) + ')\n' + addressLines(row).join('\n') : 'Pick up on the ship at registration'}${row.note ? '\nNote: ' + row.note : ''}\n\n${SITE}/admin/shop`;
@@ -628,6 +772,25 @@ export async function handleShopAdmin(request, env, url) {
     }
     if (body.tax_on_shipping !== undefined) await setLoungeSetting(env.DB, 'shop_tax_on_shipping', body.tax_on_shipping ? '1' : '0');
     return json({ ok: true });
+  }
+  // Invoices for pre-orders: list what can be sent, preview one email, or send. Nothing goes out unless { send: true, ids }.
+  if (path === '/api/admin/shop/invoices') {
+    const st = await getLoungeSettings(env.DB);
+    const ready = shopMode(st) === 'pay' && !!env.STRIPE_SECRET_KEY;
+    if (body.preview_id) {
+      const o = await getShopOrder(env.DB, clip(body.preview_id, 60));
+      if (!o || o.status !== 'reserved') return json({ error: 'not_found' }, 404);
+      const m = invoiceMessage(o, st);
+      return json({ ok: true, to: o.email, subject: m.subject, html: m.html, text: m.text, link: payUrl(o) });
+    }
+    if (body.send) {
+      if (!ready) return json({ error: 'Turn on "Pay by card with Stripe" in the shop settings first, so the pay links work.' }, 400);
+      const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map((i) => clip(i, 60)).filter(Boolean))].slice(0, 100) : [];
+      if (!ids.length) return json({ error: 'Tick the orders to invoice first.' }, 400);
+      const r = await sendInvoices(env, ids, st);
+      return json({ ok: true, sent: r.sent.length, skipped: r.skipped });
+    }
+    return json({ ok: true, ready, rows: await invoiceRows(env, st) });
   }
   // Combine several unpaid pre-orders from one reservation into the oldest one; the rest are canceled (kept for the record).
   // With preview: true nothing is saved, the page just gets the combined lines and totals to show before the team confirms.

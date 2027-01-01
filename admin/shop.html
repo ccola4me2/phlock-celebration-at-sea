@@ -48,6 +48,16 @@
   .make-chip{border:1px solid #000;}
   .make-row .lbl{color:#000;}
 }
+.inv-note{background:#fbf6e6;border:1px solid #e3d3a0;border-radius:10px;padding:.6rem .9rem;margin:.2rem 0 .8rem;font-size:.92rem;}
+.inv-bar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:.4rem 0 .8rem;}
+.inv-bad{color:#a02a1c;font-size:.85rem;}
+.inv-ok{color:#1d7a3a;font-weight:700;font-size:.85rem;}
+.inv-warn{color:#8a6d1f;font-size:.8rem;}
+.inv-modal{position:fixed;inset:0;background:rgba(8,22,39,.55);z-index:50;display:flex;align-items:flex-start;justify-content:center;padding:2rem 1rem;overflow:auto;}
+.inv-modal[hidden]{display:none;}
+.inv-box{background:#fff;border-radius:12px;max-width:640px;width:100%;padding:1rem 1.2rem 1.2rem;}
+.inv-box iframe{width:100%;height:560px;border:1px solid var(--a-line);border-radius:8px;}
+@media print{#invCard{display:none !important;}}
 .cmb-bar[hidden]{display:none;}
 .cmb-bar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fbf6e6;border:1px solid #e3d3a0;border-radius:10px;padding:.55rem .9rem;margin:.2rem 0 .8rem;}
 .cmb-panel{border:2px solid var(--a-gold);border-radius:12px;padding:1rem 1.1rem;margin:.2rem 0 1rem;background:#fff;}
@@ -78,7 +88,7 @@
 
 <div class="a-wrap">
   <h1 class="a-h1">Drifters Shop</h1>
-  <p class="a-lede">Items guests can order in the Dive Bar and what to make. Right now it runs as pre-orders: guests reserve, nothing is charged, and you tick "Paid" when you have collected the money.</p>
+  <p class="a-lede">Items guests can order in the Dive Bar and what to make. "How guests order" below decides whether guests reserve now and pay later, or pay by card on the spot.</p>
 
   <div class="a-card" style="margin-bottom:1.3rem;">
     <h2 style="margin:0 0 0.4rem;font-size:1.1rem;">Stripe</h2>
@@ -110,6 +120,15 @@
   </div>
 
   <div class="a-card" style="margin-bottom:1.3rem;"><div class="a-hint">Paid, and still to collect</div><div id="liveTotal" style="font-size:1.8rem;font-weight:700;">$0.00</div><div class="a-hint" id="liveSub"></div><div class="a-hint" id="testSub"></div></div>
+
+  <div class="a-card" id="invCard" style="margin-bottom:1.3rem;overflow-x:auto;" hidden>
+    <h2 style="margin:0 0 .3rem;font-size:1.1rem;">Invoices for pre-orders</h2>
+    <div class="a-hint">Each unpaid pre-order gets an email with its order, the total, and a private Pay button that opens a secure Stripe page for that order. Nothing is sent until you tick orders and press Send.</div>
+    <div class="inv-note" id="invNote" hidden></div>
+    <div class="inv-bar"><button class="a-btn" id="invSend" type="button" disabled>Send invoices</button><span id="invMsg" class="a-hint"></span></div>
+    <table class="a-table"><thead><tr><th><input type="checkbox" id="invAll" aria-label="Tick every order that is ready"></th><th>Name</th><th>Res #</th><th>Email</th><th class="num">Total</th><th>Invoice</th><th></th></tr></thead><tbody id="tbInv"></tbody></table>
+  </div>
+  <div class="inv-modal" id="invModal" hidden><div class="inv-box"><div style="display:flex;justify-content:space-between;gap:1rem;align-items:center;"><b id="invSubj"></b><button class="a-btn a-btn-ghost" id="invClose" type="button">Close</button></div><div class="a-hint" id="invTo" style="margin:.2rem 0 .6rem;"></div><iframe id="invFrame" sandbox="" title="Invoice email preview"></iframe><div class="a-hint" style="margin-top:.5rem;">This is what the guest sees. The Pay button opens the guest's own payment page once "Pay by card with Stripe" is on.</div></div></div>
 
   <div class="a-card make-card" id="makeCard" style="margin-bottom:1.3rem;">
     <div class="make-head">
@@ -228,7 +247,56 @@
     $('testSub').textContent = t.test_orders ? t.test_orders + ' test order' + (t.test_orders === 1 ? '' : 's') + ' not counted' : '';
     renderItems();
     renderOrders();
+    loadInvoices();
   }
+
+  // ---- invoices for pre-orders ----
+  var invRows = [], invReady = false, invPick = {};
+  function invDay(ms) { return new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }); }
+  async function loadInvoices() {
+    var r = await post('/api/admin/shop/invoices', {});
+    if (!r.ok) { return; }
+    invRows = r.d.rows || []; invReady = !!r.d.ready;
+    invRows.forEach(function (x) { if (x.problem || !invReady) delete invPick[x.id]; });
+    renderInvoices();
+  }
+  function invCount() { return Object.keys(invPick).length; }
+  function renderInvoices() {
+    $('invCard').hidden = !invRows.length;
+    var n = $('invNote');
+    n.hidden = invReady;
+    n.innerHTML = invReady ? '' : '<b>Not ready to send yet.</b> Set "How guests order" to "Pay by card with Stripe" and save the settings, so the pay links work. You can preview every email now.';
+    $('tbInv').innerHTML = invRows.map(function (x) {
+      var st = x.problem ? '<span class="inv-bad">' + esc(x.problem) + '</span>' : x.invoiced_at ? '<span class="inv-ok">Sent ' + invDay(x.invoiced_at) + '</span>' : '<span class="a-hint">Not sent</span>';
+      var ok = !x.problem && invReady;
+      return '<tr><td><input type="checkbox" data-inv="' + x.id + '"' + (invPick[x.id] ? ' checked' : '') + (ok ? '' : ' disabled') + ' aria-label="Invoice ' + esc(x.name) + '"></td><td>' + esc(x.name) + (x.others ? '<br><span class="inv-warn">Also has another unpaid order. Combine them first if they should be one.</span>' : '') + '</td><td>' + esc(x.res_number) + '</td><td>' + esc(x.email || '') + '</td><td class="num">' + money(x.total_cents) + '</td><td>' + st + '</td><td><button class="a-btn a-btn-ghost" data-invview="' + x.id + '" style="padding:.3em .7em;">Preview</button></td></tr>';
+    }).join('');
+    document.querySelectorAll('[data-inv]').forEach(function (c) { c.onchange = function () { if (c.checked) invPick[c.getAttribute('data-inv')] = 1; else delete invPick[c.getAttribute('data-inv')]; invButton(); }; });
+    document.querySelectorAll('[data-invview]').forEach(function (b) { b.onclick = async function () {
+      var r = await post('/api/admin/shop/invoices', { preview_id: b.getAttribute('data-invview') });
+      if (!r.ok) { alert(r.d.error || 'Could not show that email.'); return; }
+      $('invSubj').textContent = r.d.subject; $('invTo').textContent = 'To: ' + (r.d.to || '(no email address)'); $('invFrame').srcdoc = r.d.html; $('invModal').hidden = false;
+    }; });
+    invButton();
+  }
+  function invButton() { var n = invCount(); $('invSend').disabled = !n || !invReady; $('invSend').textContent = n ? 'Send ' + n + ' invoice' + (n === 1 ? '' : 's') : 'Send invoices'; }
+  $('invClose').onclick = function () { $('invModal').hidden = true; $('invFrame').srcdoc = ''; };
+  $('invAll').onchange = function () {
+    invPick = {};
+    if ($('invAll').checked) invRows.forEach(function (x) { if (!x.problem && invReady && !x.invoiced_at) invPick[x.id] = 1; });
+    renderInvoices();
+  };
+  $('invSend').onclick = async function () {
+    var ids = Object.keys(invPick); if (!ids.length) return;
+    var again = invRows.filter(function (x) { return invPick[x.id] && x.invoiced_at; }).length;
+    if (!confirm('Email ' + ids.length + ' invoice' + (ids.length === 1 ? '' : 's') + ' now?' + (again ? ' ' + again + ' of them already got one and will get another.' : '') + ' Each guest gets a pay link for their own order.')) return;
+    $('invSend').disabled = true; $('invMsg').textContent = 'Sending...';
+    var r = await post('/api/admin/shop/invoices', { send: true, ids: ids });
+    if (!r.ok) { $('invMsg').textContent = r.d.error || 'Could not send.'; invButton(); return; }
+    var sk = r.d.skipped || [];
+    $('invMsg').textContent = 'Sent ' + r.d.sent + '.' + (sk.length ? ' Not sent: ' + sk.map(function (s) { return s.name + ' (' + s.reason + ')'; }).join('; ') : '');
+    invPick = {}; load();
+  };
 
   // Sizes are written "Men's XL" or "Women's S"; a size with no such prefix (or none at all) goes on its own line.
   function renderMake(list) {
@@ -326,7 +394,7 @@
     $('tbOrders').innerHTML = rows.map(function (o) {
       var test = o.mode === 'test';
       var pre = o.mode === 'preorder';
-      var status = o.status === 'refunded' ? '<span style="color:#a02a1c;font-weight:700;">Refunded ' + money(o.refunded_cents) + '</span>' : o.status === 'canceled' ? '<span style="color:var(--a-soft);">Canceled</span>' : o.status === 'reserved' ? '<span style="color:#8a6d1f;font-weight:700;">Reserved, owes ' + money(o.total_cents) + (o.delivery === 'ship' && !o.shipping_cents ? ' plus shipping' : '') + '</span>' : o.status === 'paid' && pre ? '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>' : o.status === 'paid' ? (test ? '<span style="color:#8a6d1f;font-weight:700;">Test paid</span>' : '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>') : '<span style="color:var(--a-soft);">Waiting</span>';
+      var status = o.status === 'refunded' ? '<span style="color:#a02a1c;font-weight:700;">Refunded ' + money(o.refunded_cents) + '</span>' : o.status === 'canceled' ? '<span style="color:var(--a-soft);">Canceled</span>' : o.status === 'reserved' ? '<span style="color:#8a6d1f;font-weight:700;">Reserved, owes ' + money(o.total_cents) + (o.delivery === 'ship' && !o.shipping_cents ? ' plus shipping' : '') + '</span>' + (o.invoiced_at ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">Invoice sent ' + invDay(o.invoiced_at) + '</span>' : '') : o.status === 'paid' && pre ? '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>' : o.status === 'paid' ? (test ? '<span style="color:#8a6d1f;font-weight:700;">Test paid</span>' : '<span style="color:#1d7a3a;font-weight:700;">&#10003; Paid</span>') : '<span style="color:var(--a-soft);">Waiting</span>';
       var lines = (o.lines || []).map(function (l) { return l.qty + ' x ' + esc(l.name); }).join('<br>');
       var deliver = o.delivery === 'ship' ? 'Ship' + (o.address && o.address.length ? '<br><span style="font-size:0.8rem;color:var(--a-soft);">' + o.address.map(esc).join('<br>') + '</span>' : '') : 'Pick up on the ship';
       var act = '';

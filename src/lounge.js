@@ -56,7 +56,7 @@ import {
   listShopOrders,
 } from './db.js';
 import { christenPirate, previewPirate } from './pirates.js';
-import { shopCheckout, shopReserve, shopCancel, shopMode, parseShipping, optionList, taxRates, US_STATES } from './shop.js';
+import { shopCheckout, shopReserve, shopCancel, shopPayLink, shopMode, parseShipping, optionList, taxRates, US_STATES } from './shop.js';
 import { money, stripeMode } from './stripe.js';
 import { json, parseCookies, randomToken, sha256Hex, testAddress } from './util.js';
 
@@ -1044,6 +1044,31 @@ export async function handleLounge(request, env, url) {
     return json(r.body, r.status);
   }
 
+  // A guest's pay link from the invoice email: /drifters/pay/<order id>. The id is a random UUID, so no sign-in is needed.
+  const payMatch = /^\/drifters\/pay\/([0-9a-fA-F-]{36})$/.exec(path);
+  if (payMatch && method === 'GET') {
+    const id = payMatch[1];
+    let state;
+    if (url.searchParams.get('paid') === '1') state = 'thanks';
+    else if (url.searchParams.get('canceled') === '1') state = 'canceled';
+    else {
+      const r = await shopPayLink(env, id);
+      if (r.state === 'go') return redirect(r.url, { 'Cache-Control': 'no-store' });
+      state = r.state;
+    }
+    const say = {
+      thanks: ['Thank you!', 'Your payment is in. We are emailing you a confirmation, and Stripe sends a receipt. It can take a minute to arrive.'],
+      canceled: ['No problem, nothing was charged.', `You can pay whenever you are ready. <a href="/drifters/pay/${esc(id)}">Open the payment page again</a>.`],
+      paid: ['This order is already paid.', 'Thank you! Nothing more is needed.'],
+      closed: ['This order was canceled.', 'There is nothing to pay. If that looks wrong, reply to your invoice email or text Lori, Dawn or Brent.'],
+      soon: ['Payment is not open quite yet.', 'Please try this link again in a little while.'],
+      review: ['We need to check something on your order first.', 'Please reply to your invoice email, or text Lori, Dawn or Brent, and we will sort it out.'],
+      missing: ['We could not find that order.', 'Please check the link in your email, or text Lori, Dawn or Brent.'],
+      error: ['Sorry, we could not open the payment page.', 'Please try the link again in a minute.'],
+    }[state] || ['Sorry, something went wrong.', 'Please try the link again in a minute.'];
+    return html(head('Drifters Shop') + `<section><div class="container lg-article" style="max-width:640px;text-align:center;"><span class="eyebrow">The Drifters Shop</span><h1>${say[0]}</h1><p>${say[1]}</p></div></section>` + foot(null, ''));
+  }
+
   // A guest cancels their own pre-order (until it has been handed over).
   if (path === '/drifters/shop/cancel' && method === 'POST') {
     let body = {};
@@ -1311,7 +1336,7 @@ function shopPage(whoName, pass, c) {
   const payNote = String(c.settings.shop_paynote || '').trim() || 'We will email you how to pay before the cruise.';
   const intro = `<div class="shop-hero"><span class="eyebrow">Drifters Dive Bar</span><h1>The Drifters Shop</h1>
     <p>Handmade by Drifters, so you know these did not come from a big company. All proceeds go to Cruising for Change.</p>
-    ${pre ? `<p><b>Prices are for pick up on the ship at cruise registration.</b> If you would like it shipped, shipping and handling is added.${tx.pickup || tx.ship ? ' Sales tax is added to your total.' : ''}</p>` : ''}
+    <p><b>Prices are for pick up on the ship at cruise registration.</b> If you would like it shipped, shipping and handling is added.${tx.pickup || tx.ship ? ' Sales tax is added to your total.' : ''}</p>
   </div>`;
   if (!open && !c.admin) {
     return head('Drifters Shop') + `<section><div class="container lg-article">${intro}<div class="shop-flash info" style="text-align:center;">The shop opens soon. We will let you know on the Dive Bar when it does.</div><p style="text-align:center;"><a href="/drifters${pass ? '?s=' + encodeURIComponent(pass) : ''}">&larr; Back to the Dive Bar</a></p></div></section>` + foot(whoName, pass);
@@ -1378,8 +1403,9 @@ function shopPage(whoName, pass, c) {
     ? `<div class="shop-orders"><h2 style="font-size:1.2rem;">Your orders</h2>${c.orders.map((o) => {
         let lines = [];
         try { lines = JSON.parse(o.items || '[]'); } catch { lines = []; }
-        const status = o.status === 'reserved' ? (o.handed_out_at ? 'Handed to you' : 'Reserved, nothing charged yet. ' + (o.delivery === 'ship' ? 'We will ship it to you. Shipping and handling is ' + (o.shipping_cents ? 'included in the total shown.' : 'added to this total, and we will email you the cost.') : 'Pick it up on the ship at registration.') + ' ' + esc(payNote)) : o.delivery === 'ship' ? (o.shipped_at ? 'Shipped' + (o.tracking ? '. Tracking: ' + esc(o.tracking) : '') : 'We are getting it ready to ship') : (o.handed_out_at ? 'Handed to you' : 'Waiting for you on the ship at registration');
-        return `<div class="o"><b>${esc(new Date(o.paid_at || o.created_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }))}</b> &middot; ${esc(money(o.paid_cents != null ? o.paid_cents : o.total_cents))}<br>${lines.map((l) => `${l.qty} x ${esc(l.name)}`).join(', ')}<br><span style="color:var(--ink-soft);">${status}</span>${o.status === 'reserved' && !o.handed_out_at ? `<br><button class="btn btn-outline-navy" type="button" data-cancel="${esc(o.id)}" style="margin-top:.5rem;padding:.35rem .9rem;font-size:.85rem;">Cancel this reservation</button>` : ''}</div>`;
+        const payable = !pre && o.status === 'reserved' && !o.handed_out_at && c.configured && (o.delivery !== 'ship' || o.shipping_cents > 0);
+        const status = o.status === 'reserved' ? (o.handed_out_at ? 'Handed to you' : 'Reserved, nothing charged yet. ' + (o.delivery === 'ship' ? 'We will ship it to you. Shipping and handling is ' + (o.shipping_cents ? 'included in the total shown.' : 'added to this total, and we will email you the cost.') : 'Pick it up on the ship at registration.') + ' ' + (pre ? esc(payNote) : payable ? 'Pay now to finish your order.' : 'We will email you before you pay.')) : o.delivery === 'ship' ? (o.shipped_at ? 'Shipped' + (o.tracking ? '. Tracking: ' + esc(o.tracking) : '') : 'We are getting it ready to ship') : (o.handed_out_at ? 'Handed to you' : 'Waiting for you on the ship at registration');
+        return `<div class="o"><b>${esc(new Date(o.paid_at || o.created_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }))}</b> &middot; ${esc(money(o.paid_cents != null ? o.paid_cents : o.total_cents))}<br>${lines.map((l) => `${l.qty} x ${esc(l.name)}`).join(', ')}<br><span style="color:var(--ink-soft);">${status}</span>${payable ? `<br><a class="btn btn-gold" href="/drifters/pay/${esc(o.id)}" style="margin-top:.5rem;padding:.4rem 1.1rem;font-size:.9rem;">Pay ${esc(money(o.total_cents))} now</a>` : ''}${o.status === 'reserved' && !o.handed_out_at ? `<br><button class="btn btn-outline-navy" type="button" data-cancel="${esc(o.id)}" style="margin-top:.5rem;padding:.35rem .9rem;font-size:.85rem;">Cancel this reservation</button>` : ''}</div>`;
       }).join('')}</div>`
     : '';
   const script = live ? `<script>(function(){

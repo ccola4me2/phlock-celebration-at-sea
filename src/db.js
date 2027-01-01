@@ -343,6 +343,8 @@ export async function ensureSchema(db) {
     'ALTER TABLE shop_orders ADD COLUMN payment_intent TEXT',
     'ALTER TABLE shop_orders ADD COLUMN refunded_cents INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE shop_orders ADD COLUMN refunded_at INTEGER',
+    // When an invoice (a pay link) was last emailed for a pre-order.
+    'ALTER TABLE shop_orders ADD COLUMN invoiced_at INTEGER',
   ];
   for (const sql of migrations) {
     try {
@@ -1200,11 +1202,16 @@ export async function markShopOrderPaid(db, id, f) {
          ship_to = CASE WHEN ? <> '' THEN ? ELSE ship_to END,
          session_id = COALESCE(session_id, ?),
          payment_intent = COALESCE(payment_intent, ?)
-       WHERE id = ? AND status = 'pending'`
+       WHERE id = ? AND status IN ('pending', 'reserved')`
     )
     .bind(f.paid_at, f.paid_cents, f.mode, f.email || '', f.email || '', f.ship_to || '', f.ship_to || '', f.session_id || null, f.payment_intent || null, id)
     .run();
   return !!(r.meta && r.meta.changes);
+}
+
+/** An invoice (a pay link) went out for a pre-order that is still unpaid. */
+export function markShopOrderInvoiced(db, id, when) {
+  return db.prepare("UPDATE shop_orders SET invoiced_at = ? WHERE id = ? AND status = 'reserved' AND paid_at IS NULL").bind(when, id).run();
 }
 
 /**
