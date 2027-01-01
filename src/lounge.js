@@ -1335,7 +1335,7 @@ function shopPage(whoName, pass, c) {
   const tx = taxRates(c.settings);
   const payNote = String(c.settings.shop_paynote || '').trim() || 'We will email you how to pay before the cruise.';
   const intro = `<div class="shop-hero"><span class="eyebrow">Drifters Dive Bar</span><h1>The Drifters Shop</h1>
-    <p>Custom ordered for the Drifters. All proceeds go to Cruising for Change.</p>
+    <p>All proceeds go to Cruising for Change.</p>
     <p><b>Prices are for pick up on the ship at cruise registration.</b> If you would like it shipped, shipping and handling is added.${tx.pickup || tx.ship ? ' Sales tax is added to your total.' : ''}</p>
   </div>`;
   if (!open && !c.admin) {
@@ -1396,7 +1396,7 @@ function shopPage(whoName, pass, c) {
     <textarea id="cartNote" rows="2" maxlength="300" placeholder="Names, questions"></textarea>
     <div class="row" style="display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;margin-top:1rem;"><button class="btn btn-gold" id="payBtn" type="button" disabled>${pre ? 'Reserve my order' : 'Pay with card'}</button></div>
     <div class="msg" id="cartMsg" role="status" hidden style="margin-top:.7rem;font-size:.92rem;color:#a02a1c;"></div>
-    <p class="shop-note">${pre ? 'Nothing is charged today. ' + esc(payNote) + ' You can cancel a reservation here any time before you pick it up.' : 'You pay on a secure page run by Stripe. We never see your card number.'}${c.settings.shop_orderby ? ' These are custom ordered, so please order by ' + esc(c.settings.shop_orderby) + '.' : ''}</p>
+    <p class="shop-note">${pre ? 'Nothing is charged today. ' + esc(payNote) + ' You can cancel a reservation here any time before you pick it up.' : 'You pay on a secure page run by Stripe. We never see your card number.'}${c.settings.shop_orderby ? ' Please order by ' + esc(c.settings.shop_orderby) + '. Koozies and keycard holders are custom ordered.' : ''}</p>
   </div><div id="bar" hidden><span id="barTxt"></span><button class="btn btn-gold" type="button" id="barGo">Review order</button></div>` : '';
   const orders = c.orders.length
     ? `<div class="shop-orders"><h2 style="font-size:1.2rem;">Your orders</h2>${c.orders.map((o) => {

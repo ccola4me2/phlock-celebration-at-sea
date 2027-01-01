@@ -1,4 +1,4 @@
-// The Drifters Shop: custom ordered items (shirts, koozies, keycard holders, more to come) that a signed-in cabin orders and
+// The Drifters Shop: shirts, koozies and keycard holders (the koozies and keycard holders are custom ordered), more to come, that a signed-in cabin orders and
 // pays for through Stripe Checkout, picked up on the ship at registration or shipped.
 //
 //   page            GET  /drifters/shop             (drawn in lounge.js)
