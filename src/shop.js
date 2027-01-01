@@ -1,4 +1,4 @@
-// The Drifters Shop: handmade items (koozies, keycard holders, more to come) that a signed-in cabin orders and
+// The Drifters Shop: custom ordered items (shirts, koozies, keycard holders, more to come) that a signed-in cabin orders and
 // pays for through Stripe Checkout, picked up on the ship at registration or shipped.
 //
 //   page            GET  /drifters/shop             (drawn in lounge.js)
@@ -320,13 +320,12 @@ export function invoiceProblem(row, needEmail) {
 export function invoiceMessage(row, settings) {
   const first = String(row.name || '').trim().split(/\s+/)[0];
   const ship = row.delivery === 'ship';
-  const orderby = clip((settings && settings.shop_orderby) || '', 80);
   const reserved = new Date(row.created_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric' });
   const rows = itemsOf(row).map((l) => [`${l.qty} x ${l.name}`, money(l.qty * l.price_cents)]);
   if (ship) rows.push(['Shipping and handling', money(row.shipping_cents)]);
   if (row.tax_cents) rows.push(['Sales tax', money(row.tax_cents)]);
   const how = ship ? `We will ship it to:\n${addressLines(row).join('\n')}` : 'Pick it up on the ship at registration. There is nothing more to pay.';
-  const by = orderby ? `Because these are handmade, please pay by ${orderby}.` : 'Because these are handmade, please pay as soon as you can.';
+  const by = 'Please settle your invoice at your earliest convenience.';
   const link = payUrl(row);
   const total = money(row.total_cents);
   const cell = 'padding:7px 0;border-bottom:1px solid #e3d9b8;font-size:15px;';
@@ -341,10 +340,10 @@ export function invoiceMessage(row, settings) {
   <p style="margin:16px 0;"><a href="${esc(link)}" style="background:#c9a545;color:#081627;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block;">Pay ${esc(total)} now</a></p>
   <p style="margin:0 0 12px;font-size:14px;color:#445;">You pay by card on a secure page run by Stripe. We never see your card number, and Stripe emails you a receipt.</p>
   <p style="margin:0 0 12px;font-size:15px;">${esc(how).replace(/\n/g, '<br>')}</p>
-  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. All proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.</p>
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">All proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.</p>
   <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
 </div>`;
-  const text = `${first ? first + ', your' : 'Your'} Drifters Shop order is ready to pay\n\nThank you for pre-ordering. You reserved this on ${reserved}, and nothing has been charged yet. ${by}\n\n${rows.map((r) => r[0] + '  ' + r[1]).join('\n')}\nTotal due  ${total}\n\nPay ${total} now: ${link}\n\nYou pay by card on a secure page run by Stripe. We never see your card number, and Stripe emails you a receipt.\n\n${how}\n\nHandmade by Ron & Lori Judd. All proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.\n\nFins up!\nLori, Dawn and Brent`;
+  const text = `${first ? first + ', your' : 'Your'} Drifters Shop order is ready to pay\n\nThank you for pre-ordering. You reserved this on ${reserved}, and nothing has been charged yet. ${by}\n\n${rows.map((r) => r[0] + '  ' + r[1]).join('\n')}\nTotal due  ${total}\n\nPay ${total} now: ${link}\n\nYou pay by card on a secure page run by Stripe. We never see your card number, and Stripe emails you a receipt.\n\n${how}\n\nAll proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.\n\nFins up!\nLori, Dawn and Brent`;
   return { subject: `Your Drifters Shop invoice: ${total} due`, html, text };
 }
 
@@ -577,11 +576,11 @@ export function reservationMessage(row, settings) {
   <ul style="margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.7;">${rows.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
   <p style="margin:0 0 12px;font-size:15px;"><b>Nothing has been charged.</b> ${esc(pay)}</p>
   <p style="margin:0 0 12px;font-size:15px;">${esc(how).replace(/\n/g, '<br>')} Need to change it? Open the shop and cancel the reservation, then reserve again.</p>
-  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. Sold to benefit Cruising for Change.</p>
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">Sold to benefit Cruising for Change.</p>
   <p style="margin:16px 0;"><a href="${SITE}/drifters/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the shop</a></p>
   <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
 </div>`;
-  const text = `Thank you${first ? ', ' + first : ''}! Your pre-order is reserved.\n\n${rows.join('\n')}\n\nNothing has been charged. ${pay}\n\n${how} Need to change it? Open the shop and cancel the reservation, then reserve again.\n\nHandmade by Ron & Lori Judd. Sold to benefit Cruising for Change.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
+  const text = `Thank you${first ? ', ' + first : ''}! Your pre-order is reserved.\n\n${rows.join('\n')}\n\nNothing has been charged. ${pay}\n\n${how} Need to change it? Open the shop and cancel the reservation, then reserve again.\n\nSold to benefit Cruising for Change.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
   return { subject: 'Your Drifters Shop pre-order is reserved', html, text };
 }
 
@@ -599,11 +598,11 @@ export function orderConfirmMessage(row) {
   <ul style="margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.7;">${rows.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
   <p style="margin:0 0 12px;font-size:15px;">${esc(how)}</p>
   ${row.delivery === 'ship' && addressLines(row).length ? `<p style="margin:0 0 12px;font-size:14px;color:#445;"><b>Shipping to:</b><br>${addressLines(row).map(esc).join('<br>')}</p>` : ''}
-  <p style="margin:0 0 12px;font-size:14px;color:#445;">Handmade by Ron &amp; Lori Judd. All proceeds go to Cruising for Change. Stripe also emails you a receipt.</p>
+  <p style="margin:0 0 12px;font-size:14px;color:#445;">All proceeds go to Cruising for Change. Stripe also emails you a receipt.</p>
   <p style="margin:16px 0;"><a href="${SITE}/drifters/shop" style="background:#c9a545;color:#081627;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold;">Open the shop</a></p>
   <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
 </div>`;
-  const text = `Thank you${first ? ', ' + first : ''}! Your order is in.\n\n${rows.join('\n')}\n\n${how}${row.delivery === 'ship' && addressLines(row).length ? '\n\nShipping to:\n' + addressLines(row).join('\n') : ''}\n\nHandmade by Ron & Lori Judd. All proceeds go to Cruising for Change. Stripe also emails you a receipt.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
+  const text = `Thank you${first ? ', ' + first : ''}! Your order is in.\n\n${rows.join('\n')}\n\n${how}${row.delivery === 'ship' && addressLines(row).length ? '\n\nShipping to:\n' + addressLines(row).join('\n') : ''}\n\nAll proceeds go to Cruising for Change. Stripe also emails you a receipt.\n\n${SITE}/drifters/shop\n\nFins up!\nLori, Dawn and Brent`;
   return { subject: `${test ? '[Test] ' : ''}Your Drifters Shop order`, html, text };
 }
 
