@@ -326,13 +326,18 @@ export function invoiceMessage(row, settings) {
   if (row.tax_cents) rows.push(['Sales tax', money(row.tax_cents)]);
   const how = ship ? `We will ship it to:\n${addressLines(row).join('\n')}` : 'Pick it up on the ship at registration. There is nothing more to pay.';
   const by = 'Please settle your invoice at your earliest convenience.';
+  // An order that was invoiced before and is being sent again has been corrected: say so, and say this one replaces the first.
+  const fixed = !!row.invoiced_at;
+  const lead = fixed
+    ? 'We corrected your order, and this invoice replaces the one we sent earlier. Please use the Pay button below. Nothing has been charged yet.'
+    : `Thank you for pre-ordering. You reserved this on ${reserved}, and nothing has been charged yet.`;
   const link = payUrl(row);
   const total = money(row.total_cents);
   const cell = 'padding:7px 0;border-bottom:1px solid #e3d9b8;font-size:15px;';
   const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#1b2430;">
   <p style="margin:0 0 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a6d1f;">The Drifters Shop &middot; Invoice</p>
-  <h2 style="margin:0 0 10px;color:#081627;">${first ? esc(first) + ', your' : 'Your'} Drifters Shop order is ready to pay</h2>
-  <p style="margin:0 0 12px;font-size:15px;">Thank you for pre-ordering. You reserved this on ${esc(reserved)}, and nothing has been charged yet. ${esc(by)}</p>
+  <h2 style="margin:0 0 10px;color:#081627;">${first ? esc(first) + ', your' : 'Your'} ${fixed ? 'corrected ' : ''}Drifters Shop ${fixed ? 'invoice' : 'order'} is ready to pay</h2>
+  <p style="margin:0 0 12px;font-size:15px;">${esc(lead)} ${esc(by)}</p>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 6px;border-top:1px solid #e3d9b8;">
     ${rows.map((r) => `<tr><td style="${cell}">${esc(r[0])}</td><td align="right" style="${cell}">${esc(r[1])}</td></tr>`).join('')}
     <tr><td style="padding:9px 0;font-size:16px;font-weight:bold;">Total due</td><td align="right" style="padding:9px 0;font-size:16px;font-weight:bold;">${esc(total)}</td></tr>
@@ -343,8 +348,8 @@ export function invoiceMessage(row, settings) {
   <p style="margin:0 0 12px;font-size:14px;color:#445;">All proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.</p>
   <p style="margin:18px 0 0;font-size:16px;">Fins up!<br>Lori, Dawn and Brent</p>
 </div>`;
-  const text = `${first ? first + ', your' : 'Your'} Drifters Shop order is ready to pay\n\nThank you for pre-ordering. You reserved this on ${reserved}, and nothing has been charged yet. ${by}\n\n${rows.map((r) => r[0] + '  ' + r[1]).join('\n')}\nTotal due  ${total}\n\nPay ${total} now: ${link}\n\nYou pay by card on a secure page run by Stripe. We never see your card number, and Stripe emails you a receipt.\n\n${how}\n\nAll proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.\n\nFins up!\nLori, Dawn and Brent`;
-  return { subject: `Your Drifters Shop invoice: ${total} due`, html, text };
+  const text = `${first ? first + ', your' : 'Your'} ${fixed ? 'corrected ' : ''}Drifters Shop ${fixed ? 'invoice' : 'order'} is ready to pay\n\n${lead} ${by}\n\n${rows.map((r) => r[0] + '  ' + r[1]).join('\n')}\nTotal due  ${total}\n\nPay ${total} now: ${link}\n\nYou pay by card on a secure page run by Stripe. We never see your card number, and Stripe emails you a receipt.\n\n${how}\n\nAll proceeds go to Cruising for Change. Need to change your order, or have a question? Just reply to this email.\n\nFins up!\nLori, Dawn and Brent`;
+  return { subject: `${fixed ? 'Corrected: your' : 'Your'} Drifters Shop invoice: ${total} due`, html, text };
 }
 
 /**
